@@ -8,6 +8,7 @@ import { useSettings } from '../hooks/useSettings';
 import { PALETTE_OPEN_ATTR } from './constants';
 import { HUD_DISMISS_MESSAGE, HUD_WALK_SESSION_KEY } from '../constants/hudWalk';
 import { sendRpc } from '../services/messaging';
+import { setOverlayVisible } from '../utils/dom';
 import {
   allWalkModifiersHeld,
   matchesHotkey,
@@ -250,6 +251,15 @@ export function App(): React.ReactElement | null {
     else document.documentElement.removeAttribute(PALETTE_OPEN_ATTR);
     return () => document.documentElement.removeAttribute(PALETTE_OPEN_ATTR);
   }, [palette.open]);
+
+  useEffect(() => {
+    const visible = palette.open || switcher !== null;
+    setOverlayVisible(visible);
+    return () => {
+      if (!visible) return;
+      setOverlayVisible(false);
+    };
+  }, [palette.open, switcher]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
