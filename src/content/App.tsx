@@ -6,11 +6,11 @@ import type { PaletteTab } from '../types/tab';
 import type { PaletteScope } from '../types/settings';
 import { useSettings } from '../hooks/useSettings';
 import { PALETTE_OPEN_ATTR } from './constants';
+import { shouldAcceptHudShow, shouldEndHudWalk, shouldEndHudWalkOnPointer } from '../utils/hudWalk';
 import { HUD_DISMISS_MESSAGE, HUD_WALK_SESSION_KEY } from '../constants/hudWalk';
 import { sendRpc } from '../services/messaging';
-import { setOverlayVisible } from '../utils/dom';
+import { ensureOverlayHost, setOverlayVisible } from '../utils/dom';
 import {
-  allWalkModifiersHeld,
   matchesHotkey,
   modifiersFromEvent,
   modifiersFromHotkey,
@@ -99,9 +99,7 @@ export function App(): React.ReactElement | null {
 
   const endHudWalkIfModifiersReleased = useCallback(
     (event: KeyboardEvent) => {
-      const walkModifiers = walkModifiersRef.current;
-      if (walkModifiers === null || !switcherVisibleRef.current) return;
-      if (allWalkModifiersHeld(walkModifiers, event)) return;
+      if (!shouldEndHudWalk(switcherVisibleRef.current, walkModifiersRef.current, event)) return;
       finishHudWalk();
     },
     [finishHudWalk],
@@ -130,6 +128,7 @@ export function App(): React.ReactElement | null {
   );
 
   const openPalette = useCallback((scope: PaletteScope, groupId?: number) => {
+    ensureOverlayHost();
     const now = Date.now();
     const withinDebounce = now - lastToggleAt.current < TOGGLE_DEBOUNCE_MS;
     lastToggleAt.current = now;
@@ -188,8 +187,11 @@ export function App(): React.ReactElement | null {
   }, [openPalette, applyGroupFilter]);
 
   const showSwitcher = useCallback((next: SwitcherState, walkToken: number) => {
-    if (walkToken <= dismissedWalkTokenRef.current) return;
-    currentWalkTokenRef.current = walkToken;
+    if (!shouldAcceptHudShow(walkToken, dismissedWalkTokenRef.current, currentWalkTokenRef.current)) {
+      return;
+    }
+    ensureOverlayHost();
+    currentWalkTokenRef.current = Math.max(currentWalkTokenRef.current, walkToken);
     if (walkModifiersRef.current === null) {
       walkModifiersRef.current = modifiersFromHotkey(backHotkeyRef.current);
     }
@@ -253,13 +255,14 @@ export function App(): React.ReactElement | null {
   }, [palette.open]);
 
   useEffect(() => {
-    const visible = palette.open || switcher !== null;
-    setOverlayVisible(visible);
+    setOverlayVisible(palette.open || switcher !== null);
+  }, [palette.open, switcher]);
+
+  useEffect(() => {
     return () => {
-      if (!visible) return;
       setOverlayVisible(false);
     };
-  }, [palette.open, switcher]);
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -295,14 +298,27 @@ export function App(): React.ReactElement | null {
       endHudWalkIfModifiersReleased(event);
     };
 
+    const onPointer = (event: Event): void => {
+      if (!(event instanceof MouseEvent) && !(event instanceof PointerEvent) && !(event instanceof WheelEvent)) {
+        return;
+      }
+      const walkModifiers = walkModifiersRef.current;
+      if (!shouldEndHudWalkOnPointer(switcherVisibleRef.current, walkModifiers, event)) return;
+      finishHudWalk();
+    };
+
     // Window capture runs before document-level page shortcuts (YouTube, etc.).
     window.addEventListener('keydown', onKeyDown, { capture: true });
     window.addEventListener('keyup', onKeyUp, { capture: true });
+    window.addEventListener('pointermove', onPointer, { capture: true, passive: true });
+    window.addEventListener('pointerdown', onPointer, { capture: true, passive: true });
     return () => {
       window.removeEventListener('keydown', onKeyDown, { capture: true });
       window.removeEventListener('keyup', onKeyUp, { capture: true });
+      window.removeEventListener('pointermove', onPointer, { capture: true });
+      window.removeEventListener('pointerdown', onPointer, { capture: true });
     };
-  }, [toggleAll, toggleGroup, navigateHistory, matchesNavHotkey, endHudWalkIfModifiersReleased]);
+  }, [toggleAll, toggleGroup, navigateHistory, matchesNavHotkey, endHudWalkIfModifiersReleased, finishHudWalk]);
 
   const close = useCallback(() => {
     setPalette(CLOSED_PALETTE);

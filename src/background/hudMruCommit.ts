@@ -6,6 +6,7 @@ import { resetWalkState } from './tabHistoryService';
 import { HUD_WALK_SESSION_KEY } from '../constants/hudWalk';
 
 const SESSION_KEY = HUD_WALK_SESSION_KEY;
+const TOKEN_KEY = 'palette:hudWalkToken';
 
 export interface HudWalkSessionState {
   active: true;
@@ -19,6 +20,8 @@ export interface HudWalkSessionState {
 let pendingUrl: string | undefined;
 let pendingTabId: number | undefined;
 let expectedHudTabId: number | undefined;
+/** Tab currently displaying the HUD overlay (at most one). */
+let hudVisibleTabId: number | undefined;
 let hudWalkToken = 0;
 
 async function writeHudWalkSession(state: HudWalkSessionState | undefined): Promise<void> {
@@ -39,7 +42,7 @@ export async function prepareHudWalkStep(
   url: string,
   modifiers: ChordModifiers,
 ): Promise<number> {
-  const walkToken = ++hudWalkToken;
+  const walkToken = await nextWalkToken();
   expectedHudTabId = tabId;
   pendingTabId = tabId;
   pendingUrl = url || undefined;
@@ -53,12 +56,28 @@ export async function prepareHudWalkStep(
   return walkToken;
 }
 
+async function nextWalkToken(): Promise<number> {
+  const stored = await chrome.storage.session.get(TOKEN_KEY);
+  const prev = typeof stored[TOKEN_KEY] === 'number' ? stored[TOKEN_KEY] : hudWalkToken;
+  const next = Math.max(prev, hudWalkToken) + 1;
+  hudWalkToken = next;
+  await chrome.storage.session.set({ [TOKEN_KEY]: next });
+  return next;
+}
+
 /** Allows iframe keyboard handlers to commit only after the HUD is visible. */
 export async function markHudWalkShown(walkToken: number): Promise<void> {
   const stored = await chrome.storage.session.get(SESSION_KEY);
   const current = stored[SESSION_KEY] as HudWalkSessionState | undefined;
   if (current?.walkToken !== walkToken) return;
   await writeHudWalkSession({ ...current, shown: true });
+}
+
+/** Keep the queued HUD URL current while the settled tab is still loading. */
+export function updatePendingHudUrl(tabId: number, url: string): void {
+  if (tabId !== expectedHudTabId) return;
+  if (!isTrackableUrl(url)) return;
+  pendingUrl = url;
 }
 
 /** Commits the pending HUD walk when the user releases the walk chord. */
@@ -68,20 +87,21 @@ export async function commitHudWalkNow(): Promise<boolean> {
   pendingTabId = undefined;
   pendingUrl = undefined;
   expectedHudTabId = undefined;
+  hudVisibleTabId = undefined;
   await writeHudWalkSession(undefined);
 
   if (tabIdToRecord === undefined) return false;
 
-  if (urlToRecord === undefined || !isTrackableUrl(urlToRecord)) {
-    try {
-      const tab = await chrome.tabs.get(tabIdToRecord);
-      urlToRecord = tab.url ?? tab.pendingUrl ?? '';
-    } catch {
-      return false;
-    }
+  // Prefer the live URL — SPA sites often rewrite after the walk step started.
+  try {
+    const tab = await chrome.tabs.get(tabIdToRecord);
+    const live = tab.url ?? tab.pendingUrl ?? '';
+    if (isTrackableUrl(live)) urlToRecord = live;
+  } catch {
+    // Tab closed — fall through to the queued URL.
   }
 
-  if (!isTrackableUrl(urlToRecord)) return false;
+  if (urlToRecord === undefined || !isTrackableUrl(urlToRecord)) return false;
 
   console.log('[Palette] HUD walk settled — committing MRU', {
     tabId: tabIdToRecord,
@@ -105,11 +125,22 @@ export function getPendingHudTabId(): number | undefined {
   return pendingTabId;
 }
 
+/** Tab currently showing the HUD overlay, if any. */
+export function getHudVisibleTabId(): number | undefined {
+  return hudVisibleTabId;
+}
+
+/** Records which tab is displaying the HUD (exactly one at a time). */
+export function setHudVisibleTabId(tabId: number | undefined): void {
+  hudVisibleTabId = tabId;
+}
+
 /** Clears a pending HUD commit without recording MRU. */
 export function cancelHudWalkCommit(): void {
   pendingTabId = undefined;
   pendingUrl = undefined;
   expectedHudTabId = undefined;
+  hudVisibleTabId = undefined;
   void writeHudWalkSession(undefined);
 }
 

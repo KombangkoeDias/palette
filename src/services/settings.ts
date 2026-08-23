@@ -152,6 +152,13 @@ export function isModifierKey(key: string): boolean {
   return MODIFIER_KEY_NAMES.has(key);
 }
 
+/** True for modifier keydown/keyup, including `MetaLeft` codes Notion iframes may report. */
+export function isModifierEvent(event: KeyboardEvent): boolean {
+  if (isModifierKey(event.key)) return true;
+  const base = event.code.replace(/Left$|Right$/, '');
+  return isModifierKey(base);
+}
+
 export function modifiersFromHotkey(hotkey: Hotkey): ChordModifiers {
   return {
     ctrl: hotkey.ctrl,
@@ -162,7 +169,10 @@ export function modifiersFromHotkey(hotkey: Hotkey): ChordModifiers {
 }
 
 /** True while every modifier from the walk's opening chord is still held. */
-export function allWalkModifiersHeld(required: ChordModifiers, event: KeyboardEvent): boolean {
+export function allWalkModifiersHeld(
+  required: ChordModifiers,
+  event: { getModifierState(key: string): boolean },
+): boolean {
   if (required.ctrl && !event.getModifierState('Control')) return false;
   if (required.meta && !event.getModifierState('Meta')) return false;
   if (required.alt && !event.getModifierState('Alt')) return false;

@@ -2,8 +2,8 @@ import type { PaletteSnapshot, RpcRequest, RpcResponseMap } from '../types/messa
 import type { PaletteAction } from '../commands/types';
 import { activateTab, moveTabToWindow, queryAllTabs } from './tabsService';
 import { getMru } from './mruService';
-import { commitHudWalkNow, getPendingHudTabId } from './hudMruCommit';
-import { recordGenuineVisit } from './mruRecording';
+import { commitHudWalkNow, getHudVisibleTabId, getPendingHudTabId } from './hudMruCommit';
+import { recordGenuineVisit, markGenuineActiveTab } from './mruRecording';
 import { sendToTab } from './pushMessaging';
 import { performTabNavigation } from './tabNavigation';
 import {
@@ -65,13 +65,14 @@ export async function handleRpc(
       return { ok: true };
 
     case 'COMMIT_HUD_WALK': {
-      const hudTabId = getPendingHudTabId() ?? senderTabId;
-      await commitHudWalkNow();
       const dismissTargets = new Set<number>();
-      if (hudTabId !== undefined) dismissTargets.add(hudTabId);
+      const visibleHudTabId = getHudVisibleTabId();
+      const pendingHudTabId = getPendingHudTabId();
+      if (visibleHudTabId !== undefined) dismissTargets.add(visibleHudTabId);
+      if (pendingHudTabId !== undefined) dismissTargets.add(pendingHudTabId);
       if (senderTabId !== undefined) dismissTargets.add(senderTabId);
-      const [active] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-      if (active?.id !== undefined) dismissTargets.add(active.id);
+      await commitHudWalkNow();
+      if (pendingHudTabId !== undefined) markGenuineActiveTab(pendingHudTabId);
       await Promise.all(
         [...dismissTargets].map((tabId) => sendToTab(tabId, { type: 'DISMISS_HUD' })),
       );
@@ -120,10 +121,16 @@ async function runAction(
   action: PaletteAction,
   senderWindowId: number | undefined,
 ): Promise<{ ok: true }> {
-  const hudTabId = getPendingHudTabId();
-  if (hudTabId !== undefined) {
+  const dismissTargets = new Set<number>();
+  const visibleHudTabId = getHudVisibleTabId();
+  const pendingHudTabId = getPendingHudTabId();
+  if (visibleHudTabId !== undefined) dismissTargets.add(visibleHudTabId);
+  if (pendingHudTabId !== undefined) dismissTargets.add(pendingHudTabId);
+  if (dismissTargets.size > 0) {
     await commitHudWalkNow();
-    void sendToTab(hudTabId, { type: 'DISMISS_HUD' });
+    await Promise.all(
+      [...dismissTargets].map((tabId) => sendToTab(tabId, { type: 'DISMISS_HUD' })),
+    );
   }
 
   // Resolve the URL first so MRU stays accurate even if the tab later closes.

@@ -1,17 +1,35 @@
 import { isTrackableUrl, recordUrl, recordUrlAfterHead } from './mruService';
 import { markMruRecorded, getLastMruRecordAt } from './mruClock';
 import { scheduleSnapshotBroadcast } from './snapshotBroadcast';
-import { commitHudWalkNow, getPendingHudTabId, isHudActivation } from './hudMruCommit';
+import {
+  commitHudWalkNow,
+  getHudVisibleTabId,
+  getPendingHudTabId,
+  isHudActivation,
+  updatePendingHudUrl,
+} from './hudMruCommit';
+import { classifyUrlChange } from '../utils/mruUpdate';
 import { sendToTab } from './pushMessaging';
 
 /** Tabs activated before their URL was ready — keyed by tab id. */
 const pendingActivations = new Map<number, number>();
 
+/**
+ * Tab the user is actually sitting on (not a HUD fly-by). SPA redirects on
+ * this tab must keep updating MRU — Notion/Grafana often activate on an
+ * intermediate URL, then replace it with the real page URL.
+ */
+let genuineActiveTabId: number | undefined;
+
 /** Records a genuine tab visit and notifies open palettes of the new MRU order. */
 export async function recordGenuineVisit(url: string): Promise<void> {
-  await recordUrl(url);
+  if (!(await recordUrl(url))) return;
   markMruRecorded();
   scheduleSnapshotBroadcast();
+}
+
+export function markGenuineActiveTab(tabId: number): void {
+  genuineActiveTabId = tabId;
 }
 
 /** Records MRU for manual activations; skips fly-by HUD steps. */
@@ -21,13 +39,22 @@ export async function handleTabActivatedMru(tabId: number, url: string): Promise
     return;
   }
 
-  const hudTabId = getPendingHudTabId();
-  if (hudTabId !== undefined) {
+  const dismissTargets = new Set<number>();
+  const visibleHudTabId = getHudVisibleTabId();
+  const pendingHudTabId = getPendingHudTabId();
+  if (visibleHudTabId !== undefined) dismissTargets.add(visibleHudTabId);
+  if (pendingHudTabId !== undefined) dismissTargets.add(pendingHudTabId);
+
+  if (dismissTargets.size > 0) {
     await commitHudWalkNow();
-    if (hudTabId !== tabId) {
-      void sendToTab(hudTabId, { type: 'DISMISS_HUD' });
-    }
+    await Promise.all(
+      [...dismissTargets]
+        .filter((id) => id !== tabId)
+        .map((id) => sendToTab(id, { type: 'DISMISS_HUD' })),
+    );
   }
+
+  genuineActiveTabId = tabId;
 
   if (isTrackableUrl(url)) {
     pendingActivations.delete(tabId);
@@ -40,29 +67,56 @@ export async function handleTabActivatedMru(tabId: number, url: string): Promise
 }
 
 /**
- * Records MRU when a tab finishes loading after a brief activation with no URL
- * yet (e.g. open tab and switch away before navigation completes).
+ * Records MRU when a focused tab's URL becomes known or changes (SPA redirects).
+ * Background tabs that were briefly focused still use the deferred-after-head path.
  */
 export function handleTabUrlUpdatedMru(tabId: number, url: string): void {
-  if (!isTrackableUrl(url)) return;
-  if (isHudActivation(tabId)) {
+  const action = classifyUrlChange({
+    trackable: isTrackableUrl(url),
+    hudActivation: isHudActivation(tabId),
+    hasPendingActivation: pendingActivations.has(tabId),
+    isGenuineActiveTab: tabId === genuineActiveTabId,
+  });
+
+  if (action === 'ignore') return;
+
+  if (action === 'update-hud-pending') {
     pendingActivations.delete(tabId);
+    updatePendingHudUrl(tabId, url);
     return;
   }
 
   const activatedAt = pendingActivations.get(tabId);
-  if (activatedAt === undefined) return;
   pendingActivations.delete(tabId);
 
-  if (activatedAt >= getLastMruRecordAt()) {
+  if (action === 'record-pending') {
+    if (activatedAt === undefined) return;
+    if (activatedAt >= getLastMruRecordAt()) {
+      void recordGenuineVisit(url);
+    } else {
+      void recordGenuineVisitAfterHead(url);
+    }
+    return;
+  }
+
+  void recordGenuineVisit(url);
+}
+
+/** Safety net: load complete often lands after the last SPA URL rewrite. */
+export function handleTabCompleteMru(tabId: number, url: string): void {
+  if (!isTrackableUrl(url)) return;
+  if (isHudActivation(tabId)) {
+    updatePendingHudUrl(tabId, url);
+    return;
+  }
+  if (tabId === genuineActiveTabId) {
     void recordGenuineVisit(url);
-  } else {
-    void recordGenuineVisitAfterHead(url);
   }
 }
 
 export function clearPendingActivationMru(tabId: number): void {
   pendingActivations.delete(tabId);
+  if (genuineActiveTabId === tabId) genuineActiveTabId = undefined;
 }
 
 async function recordGenuineVisitAfterHead(url: string): Promise<void> {

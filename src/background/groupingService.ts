@@ -1,5 +1,6 @@
 import { getSettings } from '../services/settings';
 import { getHostname } from '../utils/url';
+import { peerIdsToMoveToWindow } from '../utils/groupingWindows';
 
 /**
  * Domain-based tab grouping: when a tab navigates to an http(s) URL, place it in
@@ -86,22 +87,19 @@ async function movePeersToWindow(
   peers: readonly chrome.tabs.Tab[],
   targetWindowId: number,
 ): Promise<void> {
-  const toMove = peers.filter(
-    (peer): peer is chrome.tabs.Tab & { id: number } =>
-      peer.id !== undefined && peer.windowId !== targetWindowId,
-  );
-  if (toMove.length === 0) return;
+  const toMoveIds = peerIdsToMoveToWindow(peers, targetWindowId);
+  if (toMoveIds.length === 0) return;
 
-  for (const peer of toMove) {
-    inFlight.add(peer.id);
+  for (const id of toMoveIds) {
+    inFlight.add(id);
   }
   try {
-    for (const peer of toMove) {
-      await chrome.tabs.move(peer.id, { windowId: targetWindowId, index: -1 });
+    for (const id of toMoveIds) {
+      await chrome.tabs.move(id, { windowId: targetWindowId, index: -1 });
     }
   } finally {
-    for (const peer of toMove) {
-      inFlight.delete(peer.id);
+    for (const id of toMoveIds) {
+      inFlight.delete(id);
     }
   }
 }

@@ -48,7 +48,7 @@ export default tseslint.config(
   },
   {
     // Config files run in Node and are not part of the typed project graph.
-    files: ['vite.config.ts', 'manifest.config.ts'],
+    files: ['vite.config.ts', 'manifest.config.ts', 'vitest.config.ts'],
     languageOptions: {
       globals: { ...globals.node },
     },

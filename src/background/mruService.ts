@@ -58,11 +58,13 @@ async function writeVisits(visits: Record<string, VisitStats>): Promise<void> {
 
 /**
  * Records a URL visit: bumps MRU order and increments the per-URL visit counter.
+ * Returns false when the URL is already the MRU head (no write needed).
  */
-export async function recordUrl(url: string): Promise<void> {
-  if (!isTrackableUrl(url)) return;
+export async function recordUrl(url: string): Promise<boolean> {
+  if (!isTrackableUrl(url)) return false;
 
   const current = await getMru();
+  if (current[0] === url) return false;
   const next = [url, ...current.filter((entry) => entry !== url)].slice(0, MAX_MRU_ENTRIES);
   await chrome.storage.local.set({ [MRU_KEY]: next });
 
@@ -70,6 +72,7 @@ export async function recordUrl(url: string): Promise<void> {
   const prev = visits[url];
   visits[url] = { count: (prev?.count ?? 0) + 1, lastAt: Date.now() };
   await writeVisits(visits);
+  return true;
 }
 
 /**

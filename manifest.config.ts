@@ -55,6 +55,9 @@ export default defineManifest({
       js: ['src/content/hudKeyboard.ts'],
       run_at: 'document_start',
       all_frames: true,
+      // Notion dashboards keep focus in dynamically created about:blank editors.
+      // Without this, Cmd keyup never reaches a Palette listener on those pages.
+      match_about_blank: true,
     },
     {
       matches: ['<all_urls>'],

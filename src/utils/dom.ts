@@ -15,6 +15,8 @@ export interface PaletteMount {
   container: HTMLElement;
 }
 
+let mountedHost: HTMLElement | undefined;
+
 export function createShadowMount(css: string): PaletteMount {
   // Clean up a prior mount, e.g. after a dev hot-reload of the content script.
   document.getElementById(PALETTE_HOST_ID)?.remove();
@@ -34,23 +36,26 @@ export function createShadowMount(css: string): PaletteMount {
   shadowRoot.appendChild(container);
 
   document.documentElement.appendChild(host);
+  mountedHost = host;
 
   return { shadowRoot, container };
+}
+
+/**
+ * Re-attach the overlay if the page removed it (Notion SPA navigations).
+ * Do not do this from a MutationObserver — re-inserting a popover while it is
+ * in the top layer closes it and fights the host page.
+ */
+export function ensureOverlayHost(): void {
+  if (mountedHost === undefined) return;
+  if (mountedHost.isConnected) return;
+  document.documentElement.appendChild(mountedHost);
 }
 
 const FONT_STACK =
   "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
 
-/**
- * The shadow host is a light-DOM node, so page CSS can still target it. Inline
- * `!important` resets keep inherited typography and UA popover chrome from
- * leaking into the HUD and palette.
- *
- * Avoid `all: initial` — it forces `display` and fights the Popover API's
- * show/hide (`display: none` ↔ top layer).
- */
 function isolateHostFromPage(host: HTMLElement): void {
-  // Top-layer placement when shown; we control open/close (no light-dismiss).
   host.setAttribute('popover', 'manual');
 
   host.style.setProperty('position', 'fixed', 'important');
@@ -76,25 +81,32 @@ function isolateHostFromPage(host: HTMLElement): void {
 
 /**
  * Shows or hides the palette host. When Popover is available the host joins the
- * top layer (always above page content). Falls back to re-appending as the last
- * documentElement child so DOM order still wins z-index ties.
+ * top layer. If that fails (page removed the node, invalid popover state), fall
+ * back to a normal fixed overlay.
  */
 export function setOverlayVisible(visible: boolean): void {
-  const host = document.getElementById(PALETTE_HOST_ID);
+  ensureOverlayHost();
+  const host = mountedHost ?? document.getElementById(PALETTE_HOST_ID);
   if (!(host instanceof HTMLElement)) return;
 
-  if (typeof host.showPopover === 'function' && typeof host.hidePopover === 'function') {
-    try {
-      const open = host.matches(':popover-open');
-      if (visible && !open) host.showPopover();
-      else if (!visible && open) host.hidePopover();
-      return;
-    } catch {
-      // InvalidStateError / unsupported state — fall through.
+  if (visible) {
+    if (typeof host.showPopover === 'function') {
+      try {
+        if (!host.matches(':popover-open')) host.showPopover();
+        return;
+      } catch {
+        host.removeAttribute('popover');
+      }
     }
+    document.documentElement.appendChild(host);
+    return;
   }
 
-  if (visible) {
-    document.documentElement.appendChild(host);
+  if (typeof host.hidePopover === 'function') {
+    try {
+      if (host.matches(':popover-open')) host.hidePopover();
+    } catch {
+      // Already closed or not a popover.
+    }
   }
 }

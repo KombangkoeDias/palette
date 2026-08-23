@@ -1,7 +1,12 @@
 import { isRpcRequest } from '../types/messages';
 import { handleRpc } from './rpc';
 import { cleanupSingletonGroups, handleTabNavigation } from './groupingService';
-import { handleTabActivatedMru, handleTabUrlUpdatedMru, clearPendingActivationMru } from './mruRecording';
+import {
+  handleTabActivatedMru,
+  handleTabUrlUpdatedMru,
+  handleTabCompleteMru,
+  clearPendingActivationMru,
+} from './mruRecording';
 import { sendToTab } from './pushMessaging';
 import { performTabNavigation } from './tabNavigation';
 import { registerOmnibox } from './omniboxService';
@@ -100,6 +105,14 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (changeInfo.url !== undefined) {
     void handleTabNavigation(tabId);
     handleTabUrlUpdatedMru(tabId, changeInfo.url);
+  }
+  if (changeInfo.status === 'complete') {
+    void chrome.tabs
+      .get(tabId)
+      .then((tab) => {
+        handleTabCompleteMru(tabId, tab.url ?? tab.pendingUrl ?? '');
+      })
+      .catch(() => undefined);
   }
 
   // Only rebroadcast on fields the palette actually displays.

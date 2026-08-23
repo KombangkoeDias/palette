@@ -1,15 +1,23 @@
 /**
  * Detects HUD walk modifier release from every frame (including iframes).
  *
- * SPAs like Notion and Brex often capture keyboard events in nested editors,
- * so the React root (top frame, document_idle) never sees Meta keyup. This
- * script runs at document_start in all frames and checks modifier state on
- * every keydown/keyup before page handlers can swallow the event.
+ * Notion dashboards keep focus in nested about:blank editors that swallow Meta
+ * keyup. This script injects at document_start into all frames (including
+ * about:blank) and listens for modifier keyup there.
+ *
+ * Pointer fallback runs only in the top frame. Nested Notion iframes often
+ * synthesize pointer events with Meta=false, which would instantly dismiss the
+ * HUD and look like it "never opened".
  */
-import { allWalkModifiersHeld, type ChordModifiers } from '../services/settings';
+import {
+  allWalkModifiersHeld,
+  isModifierEvent,
+  type ChordModifiers,
+} from '../services/settings';
 import { HUD_DISMISS_MESSAGE, HUD_WALK_SESSION_KEY } from '../constants/hudWalk';
 
 const SESSION_KEY = HUD_WALK_SESSION_KEY;
+const POINTER_EVENTS = ['pointermove', 'pointerdown'] as const;
 
 interface HudWalkSession {
   active: boolean;
@@ -52,6 +60,14 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (session === null) commitInFlight = false;
 });
 
+function isTopFrame(): boolean {
+  try {
+    return window.top === window;
+  } catch {
+    return false;
+  }
+}
+
 function broadcastHudDismiss(): void {
   const message = { type: HUD_DISMISS_MESSAGE };
   window.postMessage(message, '*');
@@ -73,11 +89,26 @@ function requestHudCommit(): void {
   });
 }
 
-function onKey(event: KeyboardEvent): void {
+function considerCommit(event: { getModifierState(key: string): boolean }): void {
   if (session === null || !session.shown) return;
   if (allWalkModifiersHeld(session.modifiers, event)) return;
   requestHudCommit();
 }
 
-window.addEventListener('keydown', onKey, { capture: true });
-window.addEventListener('keyup', onKey, { capture: true });
+function onKey(event: KeyboardEvent): void {
+  if (!isModifierEvent(event)) return;
+  considerCommit(event);
+}
+
+const capture: AddEventListenerOptions = { capture: true };
+window.addEventListener('keydown', onKey, capture);
+window.addEventListener('keyup', onKey, capture);
+document.addEventListener('keydown', onKey, capture);
+document.addEventListener('keyup', onKey, capture);
+
+if (isTopFrame()) {
+  const capturePassive: AddEventListenerOptions = { capture: true, passive: true };
+  for (const type of POINTER_EVENTS) {
+    window.addEventListener(type, considerCommit, capturePassive);
+  }
+}

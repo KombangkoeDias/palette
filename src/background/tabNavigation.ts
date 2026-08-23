@@ -3,7 +3,8 @@ import type { ChordModifiers } from '../services/settings';
 import { getSettings, modifiersFromHotkey } from '../services/settings';
 import type { NavDirection, NavScope } from './tabHistoryService';
 import { navigateHistory } from './tabHistoryService';
-import { prepareHudWalkStep, markHudWalkShown } from './hudMruCommit';
+import { prepareHudWalkStep, markHudWalkShown, getHudVisibleTabId, setHudVisibleTabId } from './hudMruCommit';
+import { shouldDismissHudOnOtherTab } from '../utils/hudWalk';
 import { activateTab, getTabsByIds } from './tabsService';
 
 /** Ignore duplicate back/forward triggers from manifest commands + content script. */
@@ -59,6 +60,12 @@ async function showSwitcherHud(
   const tabs = await getTabsByIds(order);
   const activeIndex = tabs.findIndex((tab) => tab.id === targetId);
   if (activeIndex === -1) return;
+
+  const previousHudTabId = getHudVisibleTabId();
+  if (shouldDismissHudOnOtherTab(previousHudTabId, targetId)) {
+    await sendToTab(previousHudTabId, { type: 'DISMISS_HUD' });
+  }
+
   await markHudWalkShown(walkToken);
   await sendToTab(targetId, {
     type: 'SHOW_TAB_SWITCHER',
@@ -66,4 +73,5 @@ async function showSwitcherHud(
     activeIndex,
     walkToken,
   });
+  setHudVisibleTabId(targetId);
 }

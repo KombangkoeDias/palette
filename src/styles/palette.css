@@ -328,7 +328,6 @@
   max-width: min(420px, 90vw);
   padding: 8px;
   pointer-events: none;
-  animation: pal-fade-in 100ms ease-out;
   font-family: inherit;
   font-size: 16px;
   font-weight: 400;
