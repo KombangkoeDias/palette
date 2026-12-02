@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactElement } from 'react';
-import type { Hotkey, PaletteKeyAction, Settings } from '../types/settings';
+import type { AutoCloseSettings, Hotkey, PaletteKeyAction, Settings } from '../types/settings';
 import {
   defaultSettings,
   getSettings,
@@ -44,13 +44,24 @@ export function Options(): ReactElement {
     setStatus('idle');
   }, []);
 
-  const updateNavigationHotkey = useCallback((field: keyof Pick<
-    Settings,
-    'backHotkey' | 'forwardHotkey' | 'groupBackHotkey' | 'groupForwardHotkey'
-  >, hotkey: Hotkey) => {
-    setSettings((prev) => ({ ...prev, [field]: hotkey }));
+  const updateNavigationHotkey = useCallback(
+    (
+      field: keyof Pick<
+        Settings,
+        'backHotkey' | 'forwardHotkey' | 'groupBackHotkey' | 'groupForwardHotkey'
+      >,
+      hotkey: Hotkey,
+    ) => {
+      setSettings((prev) => ({ ...prev, [field]: hotkey }));
+      setStatus('idle');
+    },
+    [],
+  );
+
+  const updateAutoClose = (patch: Partial<AutoCloseSettings>): void => {
+    setSettings((prev) => ({ ...prev, autoClose: { ...prev.autoClose, ...patch } }));
     setStatus('idle');
-  }, []);
+  };
 
   const save = useCallback(() => {
     const toggleOk = isValidHotkey(settings.toggleHotkey, { requireModifier: true });
@@ -60,7 +71,20 @@ export function Options(): ReactElement {
     const groupBackOk = isValidHotkey(settings.groupBackHotkey, { requireModifier: true });
     const groupForwardOk = isValidHotkey(settings.groupForwardHotkey, { requireModifier: true });
     const keysOk = PALETTE_ACTIONS.every((action) => isValidHotkey(settings.keymap[action.id]));
-    if (!toggleOk || !groupToggleOk || !backOk || !forwardOk || !groupBackOk || !groupForwardOk || !keysOk) {
+    const durationOk =
+      Number.isFinite(settings.autoClose.duration) &&
+      settings.autoClose.duration >= 1 &&
+      settings.autoClose.duration <= 365000;
+    if (
+      !durationOk ||
+      !toggleOk ||
+      !groupToggleOk ||
+      !backOk ||
+      !forwardOk ||
+      !groupBackOk ||
+      !groupForwardOk ||
+      !keysOk
+    ) {
       setStatus('invalid');
       return;
     }
@@ -95,7 +119,14 @@ export function Options(): ReactElement {
   return (
     <main className="opt">
       <header className="opt__header">
-        <img className="opt__logo" src={logoUrl} alt="Palette logo" width={56} height={56} />
+        <img
+          className="opt__logo"
+          src={logoUrl}
+          alt="Palette logo"
+          width={56}
+          height={56}
+          decoding="async"
+        />
         <div>
           <h1 className="opt__title">Palette</h1>
           <p className="opt__subtitle">Keyboard-first tab switching</p>
@@ -124,8 +155,8 @@ export function Options(): ReactElement {
           <div>
             <h2 className="opt__heading">Open palette in current group</h2>
             <p className="opt__help">
-              Opens the palette filtered to tabs in the same native Chrome tab group as the
-              current tab. Default: Cmd/Ctrl + Shift + J.
+              Opens the palette filtered to tabs in the same native Chrome tab group as the current
+              tab. Default: Cmd/Ctrl + Shift + J.
             </p>
           </div>
           <HotkeyRecorder
@@ -208,11 +239,94 @@ export function Options(): ReactElement {
                 setStatus('idle');
               }}
             />
-            <span className="opt__toggle-label">
-              {settings.groupByDomain ? 'On' : 'Off'}
-            </span>
+            <span className="opt__toggle-label">{settings.groupByDomain ? 'On' : 'Off'}</span>
           </label>
         </div>
+      </section>
+
+      <section className="opt__card">
+        <div className="opt__row">
+          <div>
+            <h2 className="opt__heading">Automatically close inactive tabs</h2>
+            <p className="opt__help">
+              Starts when you switch away and resets when you return. Active tabs in every window
+              and browser pages stay open. Checks run about once a minute while Chrome is running;
+              time asleep counts. Timers restart after a browser restart.
+            </p>
+          </div>
+          <label className="opt__toggle">
+            <input
+              type="checkbox"
+              aria-label="Automatically close inactive tabs"
+              checked={settings.autoClose.enabled}
+              onChange={(event) => {
+                updateAutoClose({ enabled: event.target.checked });
+              }}
+            />
+            <span className="opt__toggle-label">{settings.autoClose.enabled ? 'On' : 'Off'}</span>
+          </label>
+        </div>
+        <fieldset className="opt__auto-close" disabled={!settings.autoClose.enabled}>
+          <div className="opt__timeout">
+            <label htmlFor="auto-close-duration">Close after</label>
+            <input
+              id="auto-close-duration"
+              type="number"
+              min="1"
+              max="365000"
+              step="any"
+              value={Number.isNaN(settings.autoClose.duration) ? '' : settings.autoClose.duration}
+              onChange={(event) => {
+                updateAutoClose({ duration: event.target.valueAsNumber });
+              }}
+            />
+            <select
+              aria-label="Inactivity time unit"
+              value={settings.autoClose.unit}
+              onChange={(event) => {
+                updateAutoClose({ unit: event.target.value as AutoCloseSettings['unit'] });
+              }}
+            >
+              <option value="minutes">minutes</option>
+              <option value="hours">hours</option>
+              <option value="days">days</option>
+            </select>
+          </div>
+          <label className="opt__toggle">
+            <input
+              type="checkbox"
+              checked={settings.autoClose.excludePinned}
+              onChange={(event) => {
+                updateAutoClose({ excludePinned: event.target.checked });
+              }}
+            />
+            <span className="opt__toggle-label">Keep pinned tabs</span>
+          </label>
+          <label className="opt__toggle">
+            <input
+              type="checkbox"
+              checked={settings.autoClose.excludeAudible}
+              onChange={(event) => {
+                updateAutoClose({ excludeAudible: event.target.checked });
+              }}
+            />
+            <span className="opt__toggle-label">Keep tabs playing audio</span>
+          </label>
+          <label htmlFor="auto-close-domains">Keep these websites (one domain per line)</label>
+          <textarea
+            id="auto-close-domains"
+            rows={3}
+            placeholder="example.com"
+            value={settings.autoClose.excludedDomains.join('\n')}
+            onChange={(event) => {
+              updateAutoClose({ excludedDomains: event.target.value.split('\n') });
+            }}
+          />
+          <p className="opt__help">
+            Domain exclusions also cover subdomains. Automatically closing a tab may discard unsaved
+            work.
+          </p>
+        </fieldset>
       </section>
 
       <section className="opt__card">
@@ -238,8 +352,8 @@ export function Options(): ReactElement {
 
       {status === 'invalid' ? (
         <p className="opt__status opt__status--error">
-          One or more shortcuts are invalid. Letters and characters need a modifier; named keys are
-          fine on their own.
+          Check the timeout (1–365000) and shortcuts. Letters and characters need a modifier; named
+          keys are fine on their own.
         </p>
       ) : null}
       {status === 'saved' ? <p className="opt__status opt__status--ok">Saved.</p> : null}
@@ -256,9 +370,9 @@ export function Options(): ReactElement {
       <section className="opt__card opt__card--muted">
         <h2 className="opt__heading">Restricted pages</h2>
         <p className="opt__help">
-          Palette shortcuts that run in the page (toggle, tab back/forward) can&apos;t intercept keys
-          on browser-internal pages. Use Chrome&apos;s extension shortcuts page to set fallbacks for
-          those commands.
+          Palette shortcuts that run in the page (toggle, tab back/forward) can&apos;t intercept
+          keys on browser-internal pages. Use Chrome&apos;s extension shortcuts page to set
+          fallbacks for those commands.
         </p>
         <button type="button" className="opt__btn opt__btn--ghost" onClick={openBrowserShortcuts}>
           Open Chrome shortcuts

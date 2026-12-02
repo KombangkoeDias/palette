@@ -197,3 +197,17 @@ No changes to the UI, hooks, or messaging layers are required.
 ## License
 
 [MIT](LICENSE)
+
+### Automatically close inactive tabs
+
+Open Palette settings, enable **Automatically close inactive tabs**, choose a duration
+in minutes, hours, or days, and click **Save**. This is off by default (30 minutes
+when enabled). Switching away starts the timer; returning resets it. Selected tabs
+in every window and browser/extension pages are always protected. Pinned tabs and
+tabs playing audio are protected by default; website exclusions include subdomains.
+
+Cleanup checks run about once per minute while Chrome is running. Time asleep
+counts, so expired tabs can close after waking. Timers survive background worker
+suspension but restart when the browser restarts or the extension reloads. Closing
+a tab can discard unsaved work. Reload the extension after updating to grant the
+new `alarms` permission.

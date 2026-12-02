@@ -171,13 +171,12 @@ async function orderByMru(groupId?: number): Promise<number[]> {
 }
 
 async function pruneOrder(order: number[]): Promise<number[]> {
-  const alive: number[] = [];
-  for (const id of order) {
-    try {
-      if (isNavigableTab(await chrome.tabs.get(id))) alive.push(id);
-    } catch {
-      // Tab closed between snapshot and lookup — skip it.
-    }
+  if (order.length === 0) return [];
+
+  const rawTabs = await chrome.tabs.query({});
+  const navigableIds = new Set<number>();
+  for (const tab of rawTabs) {
+    if (isNavigableTab(tab)) navigableIds.add(tab.id);
   }
-  return alive;
+  return order.filter((id) => navigableIds.has(id));
 }

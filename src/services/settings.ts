@@ -1,4 +1,4 @@
-import type { Hotkey, Keymap, Settings } from '../types/settings';
+import type { AutoCloseSettings, Hotkey, Keymap, Settings } from '../types/settings';
 import { KEY_ACTIONS } from '../types/settings';
 
 /**
@@ -13,11 +13,31 @@ import { KEY_ACTIONS } from '../types/settings';
 
 const STORAGE_KEY = 'palette:settings';
 
+let cachedIsMac: boolean | undefined;
+let cachedSettings: Settings | undefined;
+let inflightSettings: Promise<Settings> | undefined;
+let cacheListenerAttached = false;
+
+function ensureSettingsCacheListener(): void {
+  if (cacheListenerAttached) return;
+  const runtimeChrome = (globalThis as { chrome?: typeof chrome }).chrome;
+  if (!runtimeChrome?.storage) return;
+  cacheListenerAttached = true;
+  runtimeChrome.storage.onChanged.addListener((changes, areaName) => {
+    if (areaName !== 'sync') return;
+    const change = changes[STORAGE_KEY];
+    if (change === undefined) return;
+    cachedSettings = normalizeSettings(change.newValue);
+  });
+}
+
 /** True on macOS, where modifier labels differ (Cmd/Option/Control). */
 export function isMac(): boolean {
+  if (cachedIsMac !== undefined) return cachedIsMac;
   const ua = navigator as Navigator & { userAgentData?: { platform?: string } };
   const platform = ua.userAgentData?.platform ?? navigator.userAgent;
-  return /mac/i.test(platform);
+  cachedIsMac = /mac/i.test(platform);
+  return cachedIsMac;
 }
 
 function chord(key: string, overrides: Partial<Hotkey> = {}): Hotkey {
@@ -40,15 +60,11 @@ export function defaultGroupHotkey(): Hotkey {
 }
 
 export function defaultBackHotkey(): Hotkey {
-  return isMac()
-    ? chord(',', { meta: true })
-    : chord(',', { ctrl: true });
+  return isMac() ? chord(',', { meta: true }) : chord(',', { ctrl: true });
 }
 
 export function defaultForwardHotkey(): Hotkey {
-  return isMac()
-    ? chord('.', { meta: true })
-    : chord('.', { ctrl: true });
+  return isMac() ? chord('.', { meta: true }) : chord('.', { ctrl: true });
 }
 
 /** Group-scoped MRU walk; handled in the content script (manifest command cap). */
@@ -78,6 +94,7 @@ export function defaultKeymap(): Keymap {
 
 export function defaultSettings(): Settings {
   return {
+    autoClose: normalizeAutoClose(undefined),
     toggleHotkey: defaultHotkey(),
     toggleGroupHotkey: defaultGroupHotkey(),
     backHotkey: defaultBackHotkey(),
@@ -91,11 +108,27 @@ export function defaultSettings(): Settings {
 }
 
 export async function getSettings(): Promise<Settings> {
-  const stored = await chrome.storage.sync.get(STORAGE_KEY);
-  return normalizeSettings(stored[STORAGE_KEY]);
+  ensureSettingsCacheListener();
+  if (cachedSettings !== undefined) return cachedSettings;
+  if (inflightSettings !== undefined) return inflightSettings;
+
+  inflightSettings = chrome.storage.sync
+    .get(STORAGE_KEY)
+    .then((stored) => {
+      const normalized = normalizeSettings(stored[STORAGE_KEY]);
+      cachedSettings = normalized;
+      return normalized;
+    })
+    .finally(() => {
+      inflightSettings = undefined;
+    });
+
+  return inflightSettings;
 }
 
 export async function setSettings(settings: Settings): Promise<void> {
+  ensureSettingsCacheListener();
+  cachedSettings = normalizeSettings(settings);
   await chrome.storage.sync.set({ [STORAGE_KEY]: settings });
 }
 
@@ -241,6 +274,7 @@ function normalizeSettings(value: unknown): Settings {
   if (typeof value !== 'object' || value === null) return defaultSettings();
   const record = value as Record<string, unknown>;
   return {
+    autoClose: normalizeAutoClose(record.autoClose),
     toggleHotkey: normalizeHotkey(record.toggleHotkey, defaultHotkey()),
     toggleGroupHotkey: normalizeHotkey(record.toggleGroupHotkey, defaultGroupHotkey()),
     backHotkey: normalizeHotkey(record.backHotkey, defaultBackHotkey()),
@@ -275,5 +309,29 @@ function normalizeHotkey(value: unknown, fallback: Hotkey): Hotkey {
     alt: record.alt === true,
     shift: record.shift === true,
     key,
+  };
+}
+
+export function normalizeAutoClose(value: unknown): AutoCloseSettings {
+  const record =
+    typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
+  return {
+    enabled: record.enabled === true,
+    duration:
+      typeof record.duration === 'number' &&
+      Number.isFinite(record.duration) &&
+      record.duration >= 1 &&
+      record.duration <= 365000
+        ? record.duration
+        : 30,
+    unit: record.unit === 'hours' || record.unit === 'days' ? record.unit : 'minutes',
+    excludePinned: record.excludePinned !== false,
+    excludeAudible: record.excludeAudible !== false,
+    excludedDomains: Array.isArray(record.excludedDomains)
+      ? record.excludedDomains
+          .filter((domain): domain is string => typeof domain === 'string')
+          .map((domain) => domain.trim().toLowerCase())
+          .filter(Boolean)
+      : [],
   };
 }

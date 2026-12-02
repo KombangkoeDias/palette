@@ -10,33 +10,32 @@ import { peerIdsToMoveToWindow } from '../utils/groupingWindows';
  */
 
 const TAB_GROUP_ID_NONE = -1;
+const CLEANUP_DEBOUNCE_MS = 100;
 
-const GROUP_COLORS: readonly chrome.tabGroups.Color[] = [
-  chrome.tabGroups.Color.BLUE,
-  chrome.tabGroups.Color.RED,
-  chrome.tabGroups.Color.GREEN,
-  chrome.tabGroups.Color.YELLOW,
-  chrome.tabGroups.Color.PINK,
-  chrome.tabGroups.Color.PURPLE,
-  chrome.tabGroups.Color.CYAN,
-  chrome.tabGroups.Color.ORANGE,
-  chrome.tabGroups.Color.GREY,
-];
+const GROUP_COLORS = [
+  'blue',
+  'red',
+  'green',
+  'yellow',
+  'pink',
+  'purple',
+  'cyan',
+  'orange',
+  'grey',
+] as unknown as readonly chrome.tabGroups.Color[];
+
+const FALLBACK_GROUP_COLOR = 'blue' as unknown as chrome.tabGroups.Color;
 
 /** Tabs currently being grouped — prevents re-entrancy from our own move/group events. */
 const inFlight = new Set<number>();
+let cleanupTimer: ReturnType<typeof setTimeout> | undefined;
 
 /** Returns true when a tab can be placed in a domain group. */
 function isGroupableTab(tab: chrome.tabs.Tab): boolean {
   if (tab.pinned) return false;
   const url = tab.url ?? tab.pendingUrl ?? '';
   if (url === '' || url === 'about:blank') return false;
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
-  } catch {
-    return false;
-  }
+  return url.startsWith('https://') || url.startsWith('http://');
 }
 
 function tabDomain(tab: chrome.tabs.Tab): string {
@@ -49,7 +48,7 @@ export function colorForDomain(domain: string): chrome.tabGroups.Color {
   for (let i = 0; i < domain.length; i++) {
     hash = (hash * 31 + domain.charCodeAt(i)) | 0;
   }
-  return GROUP_COLORS[Math.abs(hash) % GROUP_COLORS.length] ?? chrome.tabGroups.Color.BLUE;
+  return GROUP_COLORS[Math.abs(hash) % GROUP_COLORS.length] ?? FALLBACK_GROUP_COLOR;
 }
 
 async function findSameDomainTabs(domain: string, excludeId: number): Promise<chrome.tabs.Tab[]> {
@@ -86,17 +85,16 @@ async function isAlreadyGrouped(tab: chrome.tabs.Tab, domain: string): Promise<b
 async function movePeersToWindow(
   peers: readonly chrome.tabs.Tab[],
   targetWindowId: number,
-): Promise<void> {
+): Promise<boolean> {
   const toMoveIds = peerIdsToMoveToWindow(peers, targetWindowId);
-  if (toMoveIds.length === 0) return;
+  if (toMoveIds.length === 0) return false;
 
   for (const id of toMoveIds) {
     inFlight.add(id);
   }
   try {
-    for (const id of toMoveIds) {
-      await chrome.tabs.move(id, { windowId: targetWindowId, index: -1 });
-    }
+    await chrome.tabs.move(toMoveIds, { windowId: targetWindowId, index: -1 });
+    return true;
   } finally {
     for (const id of toMoveIds) {
       inFlight.delete(id);
@@ -104,45 +102,51 @@ async function movePeersToWindow(
   }
 }
 
-async function findDomainGroupInWindow(
-  windowId: number,
+function toNonEmptyTuple(ids: readonly number[]): [number, ...number[]] | undefined {
+  const first = ids[0];
+  if (first === undefined) return undefined;
+  return ids.length === 1 ? [first] : [first, ...ids.slice(1)];
+}
+
+async function ensureDomainGroup(
   domain: string,
-): Promise<number | undefined> {
+  tabsInWindow: readonly chrome.tabs.Tab[],
+  windowId: number,
+): Promise<void> {
+  const tabIds = tabsInWindow
+    .map((tab) => tab.id)
+    .filter((id): id is number => id !== undefined);
+  const idsTuple = toNonEmptyTuple(tabIds);
+  if (idsTuple === undefined) return;
+
   const groups = await chrome.tabGroups.query({ windowId });
+  const groupById = new Map(groups.map((group) => [group.id, group]));
+  let existingGroupId: number | undefined;
   for (const group of groups) {
-    if (group.title === domain) return group.id;
-  }
-  return undefined;
-}
-
-/** Removes a tab from a group when it was inherited (e.g. "open link in new tab"). */
-async function ungroupIfMismatched(tabId: number, domain: string): Promise<void> {
-  try {
-    const tab = await chrome.tabs.get(tabId);
-    if (tab.groupId === TAB_GROUP_ID_NONE) return;
-    const group = await chrome.tabGroups.get(tab.groupId);
-    if (group.title === domain) return;
-    await chrome.tabs.ungroup(tabId);
-  } catch {
-    // Tab or group changed — ignore.
-  }
-}
-
-async function ensureDomainGroup(domain: string, tabIds: number[]): Promise<void> {
-  if (tabIds.length === 0) return;
-
-  const first = tabIds[0];
-  if (first === undefined) return;
-
-  for (const id of tabIds) {
-    await ungroupIfMismatched(id, domain);
+    if (group.title === domain) {
+      existingGroupId = group.id;
+      break;
+    }
   }
 
-  const idsTuple: [number, ...number[]] =
-    tabIds.length === 1 ? [first] : [first, ...tabIds.slice(1)];
+  // Ungroup tabs that inherited a mismatched group (e.g. "open link in new tab").
+  const mismatchedIds: number[] = [];
+  for (const tab of tabsInWindow) {
+    if (tab.id === undefined || tab.groupId === TAB_GROUP_ID_NONE) continue;
+    const currentGroup = groupById.get(tab.groupId);
+    if (currentGroup?.title !== domain) {
+      mismatchedIds.push(tab.id);
+    }
+  }
 
-  const anchor = await chrome.tabs.get(first);
-  const existingGroupId = await findDomainGroupInWindow(anchor.windowId, domain);
+  const mismatchedTuple = toNonEmptyTuple(mismatchedIds);
+  if (mismatchedTuple !== undefined) {
+    try {
+      await chrome.tabs.ungroup(mismatchedTuple);
+    } catch {
+      // Tab or group changed — ignore.
+    }
+  }
 
   const groupOptions: chrome.tabs.GroupOptions = { tabIds: idsTuple };
   if (existingGroupId !== undefined) groupOptions.groupId = existingGroupId;
@@ -180,18 +184,18 @@ export async function handleTabNavigation(tabId: number): Promise<void> {
     // Already in the right domain group in this window, and nothing to pull in.
     if (!peersElsewhere && (await isAlreadyGrouped(tab, domain))) return;
 
-    await movePeersToWindow(peers, targetWindowId);
+    const movedAny = await movePeersToWindow(peers, targetWindowId);
 
-    const sameDomainInTarget = await findSameDomainTabsInWindow(domain, targetWindowId);
-    const tabIds = sameDomainInTarget
-      .map((t) => t.id)
-      .filter((id): id is number => id !== undefined);
+    const sameDomainInTarget = movedAny
+      ? await findSameDomainTabsInWindow(domain, targetWindowId)
+      : peers.filter((peer) => peer.windowId === targetWindowId);
 
-    if (tab.id !== undefined && !tabIds.includes(tab.id)) {
-      tabIds.push(tab.id);
+    const tabsToGroup = [...sameDomainInTarget];
+    if (tab.id !== undefined && !tabsToGroup.some((entry) => entry.id === tab.id)) {
+      tabsToGroup.push(tab);
     }
 
-    await ensureDomainGroup(domain, tabIds);
+    await ensureDomainGroup(domain, tabsToGroup, targetWindowId);
 
     if (tab.active && tab.id !== undefined) {
       await chrome.tabs.update(tab.id, { active: true });
@@ -203,37 +207,68 @@ export async function handleTabNavigation(tabId: number): Promise<void> {
   }
 }
 
+/** Coalesces singleton-group cleanup across bursts of tab removals/detaches. */
+export function scheduleSingletonGroupCleanup(): void {
+  if (cleanupTimer !== undefined) clearTimeout(cleanupTimer);
+  cleanupTimer = setTimeout(() => {
+    cleanupTimer = undefined;
+    void cleanupSingletonGroups();
+  }, CLEANUP_DEBOUNCE_MS);
+}
+
 /** Ungroups accidental singletons; keeps intentional single-tab domain groups. */
 export async function cleanupSingletonGroups(): Promise<void> {
-  const settings = await getSettings();
-  const tabs = await chrome.tabs.query({});
+  const [settings, tabs] = await Promise.all([getSettings(), chrome.tabs.query({})]);
   const groupCounts = new Map<number, number>();
+  const loneTabByGroup = new Map<number, chrome.tabs.Tab>();
+
   for (const tab of tabs) {
-    if (tab.groupId !== TAB_GROUP_ID_NONE) {
-      groupCounts.set(tab.groupId, (groupCounts.get(tab.groupId) ?? 0) + 1);
+    if (tab.groupId === TAB_GROUP_ID_NONE) continue;
+    const nextCount = (groupCounts.get(tab.groupId) ?? 0) + 1;
+    groupCounts.set(tab.groupId, nextCount);
+    if (nextCount === 1) {
+      loneTabByGroup.set(tab.groupId, tab);
+    } else {
+      loneTabByGroup.delete(tab.groupId);
     }
   }
 
-  for (const [groupId, count] of groupCounts) {
-    if (count !== 1) continue;
-    const grouped = await chrome.tabs.query({ groupId });
-    const lone = grouped[0];
-    if (lone?.id === undefined) continue;
+  if (loneTabByGroup.size === 0) return;
 
-    if (settings.groupByDomain && isGroupableTab(lone)) {
-      const domain = tabDomain(lone);
-      try {
-        const group = await chrome.tabGroups.get(groupId);
-        if (group.title === domain) continue;
-      } catch {
-        // Group may have changed — fall through to ungroup.
-      }
+  const groupTitleById = new Map<number, string | undefined>();
+  if (settings.groupByDomain) {
+    const groups = await chrome.tabGroups.query({});
+    for (const group of groups) {
+      groupTitleById.set(group.id, group.title);
     }
+  }
 
-    try {
-      await chrome.tabs.ungroup(lone.id);
-    } catch {
-      // Group may have changed — ignore.
+  const toUngroup: number[] = [];
+  for (const [groupId, lone] of loneTabByGroup) {
+    if (lone.id === undefined) continue;
+    if (
+      settings.groupByDomain &&
+      isGroupableTab(lone) &&
+      groupTitleById.get(groupId) === tabDomain(lone)
+    ) {
+      continue;
+    }
+    toUngroup.push(lone.id);
+  }
+
+  const ungroupTuple = toNonEmptyTuple(toUngroup);
+  if (ungroupTuple === undefined) return;
+
+  try {
+    await chrome.tabs.ungroup(ungroupTuple);
+  } catch {
+    // Group may have changed — fall back to per-tab ungroup.
+    for (const id of toUngroup) {
+      try {
+        await chrome.tabs.ungroup(id);
+      } catch {
+        // Ignore vanished tabs.
+      }
     }
   }
 }

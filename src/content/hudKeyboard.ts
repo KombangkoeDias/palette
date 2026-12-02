@@ -3,7 +3,7 @@
  *
  * Notion dashboards keep focus in nested about:blank editors that swallow Meta
  * keyup. This script injects at document_start into all frames (including
- * about:blank) and listens for modifier keyup there.
+ * about:blank) and listens for modifier keyup only while a HUD walk is active.
  *
  * Pointer fallback runs only in the top frame. Nested Notion iframes often
  * synthesize pointer events with Meta=false, which would instantly dismiss the
@@ -28,6 +28,11 @@ interface HudWalkSession {
 
 let session: HudWalkSession | null = null;
 let commitInFlight = false;
+let listenersAttached = false;
+let lastHandledKeyEvent: KeyboardEvent | null = null;
+
+const capture: AddEventListenerOptions = { capture: true };
+const capturePassive: AddEventListenerOptions = { capture: true, passive: true };
 
 function readSession(raw: unknown): HudWalkSession | null {
   if (typeof raw !== 'object' || raw === null) return null;
@@ -50,16 +55,6 @@ function readSession(raw: unknown): HudWalkSession | null {
   };
 }
 
-void chrome.storage.session.get(SESSION_KEY).then((stored) => {
-  session = readSession(stored[SESSION_KEY]);
-});
-
-chrome.storage.onChanged.addListener((changes, area) => {
-  if (area !== 'session' || changes[SESSION_KEY] === undefined) return;
-  session = readSession(changes[SESSION_KEY].newValue);
-  if (session === null) commitInFlight = false;
-});
-
 function isTopFrame(): boolean {
   try {
     return window.top === window;
@@ -67,6 +62,8 @@ function isTopFrame(): boolean {
     return false;
   }
 }
+
+const topFrame = isTopFrame();
 
 function broadcastHudDismiss(): void {
   const message = { type: HUD_DISMISS_MESSAGE };
@@ -90,25 +87,57 @@ function requestHudCommit(): void {
 }
 
 function considerCommit(event: { getModifierState(key: string): boolean }): void {
-  if (session === null || !session.shown) return;
+  if (!session?.shown) return;
   if (allWalkModifiersHeld(session.modifiers, event)) return;
   requestHudCommit();
 }
 
 function onKey(event: KeyboardEvent): void {
+  if (event === lastHandledKeyEvent) return;
+  lastHandledKeyEvent = event;
   if (!isModifierEvent(event)) return;
   considerCommit(event);
 }
 
-const capture: AddEventListenerOptions = { capture: true };
-window.addEventListener('keydown', onKey, capture);
-window.addEventListener('keyup', onKey, capture);
-document.addEventListener('keydown', onKey, capture);
-document.addEventListener('keyup', onKey, capture);
+/** Attaches key/pointer listeners only while a HUD walk is actively displayed. */
+function syncListeners(): void {
+  const shouldListen = session?.shown === true;
+  if (shouldListen === listenersAttached) return;
+  listenersAttached = shouldListen;
 
-if (isTopFrame()) {
-  const capturePassive: AddEventListenerOptions = { capture: true, passive: true };
-  for (const type of POINTER_EVENTS) {
-    window.addEventListener(type, considerCommit, capturePassive);
+  if (shouldListen) {
+    window.addEventListener('keydown', onKey, capture);
+    window.addEventListener('keyup', onKey, capture);
+    document.addEventListener('keydown', onKey, capture);
+    document.addEventListener('keyup', onKey, capture);
+    if (topFrame) {
+      for (const type of POINTER_EVENTS) {
+        window.addEventListener(type, considerCommit, capturePassive);
+      }
+    }
+    return;
+  }
+
+  lastHandledKeyEvent = null;
+  window.removeEventListener('keydown', onKey, capture);
+  window.removeEventListener('keyup', onKey, capture);
+  document.removeEventListener('keydown', onKey, capture);
+  document.removeEventListener('keyup', onKey, capture);
+  if (topFrame) {
+    for (const type of POINTER_EVENTS) {
+      window.removeEventListener(type, considerCommit, capture);
+    }
   }
 }
+
+void chrome.storage.session.get(SESSION_KEY).then((stored) => {
+  session = readSession(stored[SESSION_KEY]);
+  syncListeners();
+});
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'session' || changes[SESSION_KEY] === undefined) return;
+  session = readSession(changes[SESSION_KEY].newValue);
+  if (session === null) commitInFlight = false;
+  syncListeners();
+});

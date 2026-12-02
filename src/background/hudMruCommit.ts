@@ -1,5 +1,5 @@
 import type { ChordModifiers } from '../services/settings';
-import { isTrackableUrl, getMru, recordUrl } from './mruService';
+import { isTrackableUrl, recordUrl } from './mruService';
 import { markMruRecorded } from './mruClock';
 import { scheduleSnapshotBroadcast } from './snapshotBroadcast';
 import { resetWalkState } from './tabHistoryService';
@@ -23,8 +23,11 @@ let expectedHudTabId: number | undefined;
 /** Tab currently displaying the HUD overlay (at most one). */
 let hudVisibleTabId: number | undefined;
 let hudWalkToken = 0;
+let tokenHydrated = false;
+let currentSessionState: HudWalkSessionState | undefined;
 
 async function writeHudWalkSession(state: HudWalkSessionState | undefined): Promise<void> {
+  currentSessionState = state;
   if (state === undefined) {
     await chrome.storage.session.remove(SESSION_KEY);
     return;
@@ -57,9 +60,13 @@ export async function prepareHudWalkStep(
 }
 
 async function nextWalkToken(): Promise<number> {
-  const stored = await chrome.storage.session.get(TOKEN_KEY);
-  const prev = typeof stored[TOKEN_KEY] === 'number' ? stored[TOKEN_KEY] : hudWalkToken;
-  const next = Math.max(prev, hudWalkToken) + 1;
+  if (!tokenHydrated) {
+    const stored = await chrome.storage.session.get(TOKEN_KEY);
+    const prev = typeof stored[TOKEN_KEY] === 'number' ? stored[TOKEN_KEY] : hudWalkToken;
+    hudWalkToken = Math.max(prev, hudWalkToken);
+    tokenHydrated = true;
+  }
+  const next = hudWalkToken + 1;
   hudWalkToken = next;
   await chrome.storage.session.set({ [TOKEN_KEY]: next });
   return next;
@@ -67,8 +74,11 @@ async function nextWalkToken(): Promise<number> {
 
 /** Allows iframe keyboard handlers to commit only after the HUD is visible. */
 export async function markHudWalkShown(walkToken: number): Promise<void> {
-  const stored = await chrome.storage.session.get(SESSION_KEY);
-  const current = stored[SESSION_KEY] as HudWalkSessionState | undefined;
+  let current = currentSessionState;
+  if (current === undefined) {
+    const stored = await chrome.storage.session.get(SESSION_KEY);
+    current = stored[SESSION_KEY] as HudWalkSessionState | undefined;
+  }
   if (current?.walkToken !== walkToken) return;
   await writeHudWalkSession({ ...current, shown: true });
 }
@@ -103,15 +113,10 @@ export async function commitHudWalkNow(): Promise<boolean> {
 
   if (urlToRecord === undefined || !isTrackableUrl(urlToRecord)) return false;
 
-  console.log('[Palette] HUD walk settled — committing MRU', {
-    tabId: tabIdToRecord,
-    url: urlToRecord,
-  });
   await recordUrl(urlToRecord);
   markMruRecorded();
   scheduleSnapshotBroadcast();
   await resetWalkState();
-  console.log('[Palette] MRU after HUD commit', await getMru());
   return true;
 }
 

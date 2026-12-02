@@ -1,0 +1,46 @@
+import { describe, expect, it } from 'vitest';
+import { getHostname, isLocalHost, isNewTabUrl } from './url';
+
+describe('isNewTabUrl', () => {
+  it.each([
+    '',
+    '   ',
+    'about:blank',
+    'about:newtab',
+    'chrome://newtab/',
+    'CHROME://NEWTAB',
+    'edge://newtab/',
+    'chrome-search://local-ntp/local-ntp.html',
+    'chrome-extension://abcdefghijklmnop/src/newtab/index.html',
+  ])('identifies %s as a new-tab URL', (url) => {
+    expect(isNewTabUrl(url)).toBe(true);
+  });
+
+  it.each([
+    'https://example.com',
+    'http://localhost:3000/newtab',
+    'HTTPS://EXAMPLE.COM/newtab',
+    'chrome://settings',
+    'chrome-extension://abcdefghijklmnop/src/options/index.html',
+    'file:///Users/test/index.html',
+  ])('does not treat %s as a new-tab URL', (url) => {
+    expect(isNewTabUrl(url)).toBe(false);
+  });
+});
+
+describe('getHostname & isLocalHost', () => {
+  it('strips leading www. and handles non-host URLs', () => {
+    expect(getHostname('https://www.github.com/org/repo')).toBe('github.com');
+    expect(getHostname('about:blank')).toBe('');
+    expect(getHostname('file:///Users/test/index.html')).toBe('');
+    expect(getHostname('not a url')).toBe('');
+  });
+
+  it('detects private and loopback hosts', () => {
+    expect(isLocalHost('localhost')).toBe(true);
+    expect(isLocalHost('192.168.1.10')).toBe(true);
+    expect(isLocalHost('172.16.0.1')).toBe(true);
+    expect(isLocalHost('172.32.0.1')).toBe(false);
+    expect(isLocalHost('github.com')).toBe(false);
+  });
+});

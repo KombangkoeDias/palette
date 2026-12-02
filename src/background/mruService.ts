@@ -2,7 +2,8 @@ import { getHostname } from '../utils/url';
 
 /**
  * Persists the Most-Recently-Used (MRU) tab history and per-URL visit counts in
- * `chrome.storage.local`.
+ * `chrome.storage.local`, backed by an in-memory cache in the singleton service
+ * worker so tab switches avoid repeated storage round-trips.
  *
  * History is keyed by URL rather than tab id because tab ids are not stable
  * across browser restarts, whereas a URL identifies the same destination over
@@ -20,6 +21,85 @@ interface VisitStats {
   lastAt: number;
 }
 
+interface MruCache {
+  mru: string[];
+  visits: Record<string, VisitStats>;
+  visitCount: number;
+  hiddenDomains: Set<string>;
+}
+
+let cache: MruCache | undefined;
+let loadPromise: Promise<MruCache> | undefined;
+
+function parseMru(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((entry): entry is string => typeof entry === 'string');
+}
+
+function parseVisits(raw: unknown): { visits: Record<string, VisitStats>; count: number } {
+  if (typeof raw !== 'object' || raw === null) return { visits: {}, count: 0 };
+  const visits: Record<string, VisitStats> = {};
+  let count = 0;
+  for (const [url, entry] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof entry !== 'object' || entry === null) continue;
+    const record = entry as Record<string, unknown>;
+    const visitCount = typeof record.count === 'number' ? record.count : 0;
+    const lastAt = typeof record.lastAt === 'number' ? record.lastAt : 0;
+    if (visitCount > 0) {
+      visits[url] = { count: visitCount, lastAt };
+      count++;
+    }
+  }
+  return { visits, count };
+}
+
+function parseHiddenDomains(raw: unknown): Set<string> {
+  if (!Array.isArray(raw)) return new Set();
+  return new Set(
+    raw.filter((entry): entry is string => typeof entry === 'string' && entry !== ''),
+  );
+}
+
+async function ensureCache(): Promise<MruCache> {
+  if (cache !== undefined) return cache;
+  if (loadPromise !== undefined) return loadPromise;
+
+  loadPromise = chrome.storage.local
+    .get([MRU_KEY, VISITS_KEY, HIDDEN_FREQUENT_KEY])
+    .then((stored) => {
+      const mru = parseMru(stored[MRU_KEY]);
+      const { visits, count } = parseVisits(stored[VISITS_KEY]);
+      const hiddenDomains = parseHiddenDomains(stored[HIDDEN_FREQUENT_KEY]);
+      cache = { mru, visits, visitCount: count, hiddenDomains };
+      return cache;
+    })
+    .finally(() => {
+      loadPromise = undefined;
+    });
+
+  return loadPromise;
+}
+
+function bumpVisit(state: MruCache, url: string): void {
+  const prev = state.visits[url];
+  if (prev === undefined) {
+    state.visits[url] = { count: 1, lastAt: Date.now() };
+    state.visitCount++;
+  } else {
+    state.visits[url] = { count: prev.count + 1, lastAt: Date.now() };
+  }
+
+  // Only sort & trim when inserting a brand-new URL pushes us past the cap.
+  if (state.visitCount > MAX_VISIT_URLS) {
+    const entries = Object.entries(state.visits).sort(
+      (a, b) => b[1].count - a[1].count || b[1].lastAt - a[1].lastAt,
+    );
+    const kept = entries.slice(0, MAX_VISIT_URLS);
+    state.visits = Object.fromEntries(kept);
+    state.visitCount = kept.length;
+  }
+}
+
 /** URLs we track for frequency (normal web pages only). */
 export function isTrackableUrl(url: string): boolean {
   return url.startsWith('http://') || url.startsWith('https://');
@@ -27,33 +107,8 @@ export function isTrackableUrl(url: string): boolean {
 
 /** Reads the ordered MRU URL list. Returns an empty list when unset/corrupt. */
 export async function getMru(): Promise<string[]> {
-  const stored = await chrome.storage.local.get(MRU_KEY);
-  const value = stored[MRU_KEY];
-  if (!Array.isArray(value)) return [];
-  return value.filter((entry): entry is string => typeof entry === 'string');
-}
-
-async function readVisits(): Promise<Record<string, VisitStats>> {
-  const stored = await chrome.storage.local.get(VISITS_KEY);
-  const value = stored[VISITS_KEY];
-  if (typeof value !== 'object' || value === null) return {};
-  const result: Record<string, VisitStats> = {};
-  for (const [url, raw] of Object.entries(value as Record<string, unknown>)) {
-    if (typeof raw !== 'object' || raw === null) continue;
-    const record = raw as Record<string, unknown>;
-    const count = typeof record.count === 'number' ? record.count : 0;
-    const lastAt = typeof record.lastAt === 'number' ? record.lastAt : 0;
-    if (count > 0) result[url] = { count, lastAt };
-  }
-  return result;
-}
-
-async function writeVisits(visits: Record<string, VisitStats>): Promise<void> {
-  const entries = Object.entries(visits).sort(
-    (a, b) => b[1].count - a[1].count || b[1].lastAt - a[1].lastAt,
-  );
-  const trimmed = Object.fromEntries(entries.slice(0, MAX_VISIT_URLS));
-  await chrome.storage.local.set({ [VISITS_KEY]: trimmed });
+  const state = await ensureCache();
+  return state.mru;
 }
 
 /**
@@ -63,15 +118,17 @@ async function writeVisits(visits: Record<string, VisitStats>): Promise<void> {
 export async function recordUrl(url: string): Promise<boolean> {
   if (!isTrackableUrl(url)) return false;
 
-  const current = await getMru();
-  if (current[0] === url) return false;
-  const next = [url, ...current.filter((entry) => entry !== url)].slice(0, MAX_MRU_ENTRIES);
-  await chrome.storage.local.set({ [MRU_KEY]: next });
+  const state = await ensureCache();
+  if (state.mru[0] === url) return false;
 
-  const visits = await readVisits();
-  const prev = visits[url];
-  visits[url] = { count: (prev?.count ?? 0) + 1, lastAt: Date.now() };
-  await writeVisits(visits);
+  const next = [url, ...state.mru.filter((entry) => entry !== url)].slice(0, MAX_MRU_ENTRIES);
+  state.mru = next;
+  bumpVisit(state, url);
+
+  await chrome.storage.local.set({
+    [MRU_KEY]: state.mru,
+    [VISITS_KEY]: state.visits,
+  });
   return true;
 }
 
@@ -82,26 +139,26 @@ export async function recordUrl(url: string): Promise<boolean> {
 export async function recordUrlAfterHead(url: string): Promise<void> {
   if (!isTrackableUrl(url)) return;
 
-  const current = await getMru();
-  const without = current.filter((entry) => entry !== url);
+  const state = await ensureCache();
+  const without = state.mru.filter((entry) => entry !== url);
+  const head = without[0];
   const next =
-    without.length === 0
-      ? [url]
-      : [without[0], url, ...without.slice(1)].slice(0, MAX_MRU_ENTRIES);
-  await chrome.storage.local.set({ [MRU_KEY]: next });
+    head === undefined ? [url] : [head, url, ...without.slice(1)].slice(0, MAX_MRU_ENTRIES);
+  state.mru = next;
+  bumpVisit(state, url);
 
-  const visits = await readVisits();
-  const prev = visits[url];
-  visits[url] = { count: (prev?.count ?? 0) + 1, lastAt: Date.now() };
-  await writeVisits(visits);
+  await chrome.storage.local.set({
+    [MRU_KEY]: state.mru,
+    [VISITS_KEY]: state.visits,
+  });
 }
 
 /** URLs ranked by visit count, then recency. */
 export async function getRankedVisits(
   limit: number,
-): Promise<Array<{ url: string; count: number; lastAt: number }>> {
-  const visits = await readVisits();
-  return Object.entries(visits)
+): Promise<{ url: string; count: number; lastAt: number }[]> {
+  const state = await ensureCache();
+  return Object.entries(state.visits)
     .map(([url, stats]) => ({ url, count: stats.count, lastAt: stats.lastAt }))
     .sort((a, b) => b.count - a.count || b.lastAt - a.lastAt)
     .slice(0, limit);
@@ -109,10 +166,8 @@ export async function getRankedVisits(
 
 /** Domains the user removed from the frequent-sites list. */
 export async function getHiddenFrequentDomains(): Promise<Set<string>> {
-  const stored = await chrome.storage.local.get(HIDDEN_FREQUENT_KEY);
-  const value = stored[HIDDEN_FREQUENT_KEY];
-  if (!Array.isArray(value)) return new Set();
-  return new Set(value.filter((entry): entry is string => typeof entry === 'string' && entry !== ''));
+  const state = await ensureCache();
+  return new Set(state.hiddenDomains);
 }
 
 /** Removes a domain from frequent sites and clears its visit history. */
@@ -120,23 +175,31 @@ export async function removeFrequentSite(domain: string): Promise<void> {
   const host = domain.trim();
   if (host === '') return;
 
-  const hidden = await getHiddenFrequentDomains();
-  hidden.add(host);
-  await chrome.storage.local.set({ [HIDDEN_FREQUENT_KEY]: [...hidden] });
+  const state = await ensureCache();
+  state.hiddenDomains.add(host);
 
-  const visits = await readVisits();
+  const patch: Record<string, unknown> = {
+    [HIDDEN_FREQUENT_KEY]: [...state.hiddenDomains],
+  };
+
   let visitsChanged = false;
-  for (const url of Object.keys(visits)) {
+  for (const url of Object.keys(state.visits)) {
     if (getHostname(url) === host) {
-      delete visits[url];
+      // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
+      delete state.visits[url];
+      state.visitCount--;
       visitsChanged = true;
     }
   }
-  if (visitsChanged) await writeVisits(visits);
-
-  const mru = await getMru();
-  const nextMru = mru.filter((url) => getHostname(url) !== host);
-  if (nextMru.length !== mru.length) {
-    await chrome.storage.local.set({ [MRU_KEY]: nextMru });
+  if (visitsChanged) {
+    patch[VISITS_KEY] = state.visits;
   }
+
+  const nextMru = state.mru.filter((url) => getHostname(url) !== host);
+  if (nextMru.length !== state.mru.length) {
+    state.mru = nextMru;
+    patch[MRU_KEY] = nextMru;
+  }
+
+  await chrome.storage.local.set(patch);
 }

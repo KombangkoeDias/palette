@@ -12,6 +12,9 @@ import type { PaletteTab } from './tab';
  * - {@link BackgroundPush}: background -> UI one-way notifications.
  */
 
+/** Port name opened by mounted `<Palette>` overlays to receive live snapshots. */
+export const SNAPSHOT_PORT_NAME = 'palette:snapshot';
+
 /** A point-in-time view of the browser that the UI renders from. */
 export interface PaletteSnapshot {
   tabs: PaletteTab[];

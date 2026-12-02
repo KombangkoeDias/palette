@@ -7,7 +7,7 @@ import type {
 } from '../types/groups';
 import { colorForDomain } from './groupingService';
 import { getRankedVisits, getHiddenFrequentDomains, removeFrequentSite } from './mruService';
-import { activateTab, closeTabs, moveTabToWindow, queryAllTabs } from './tabsService';
+import { activateTab, closeTabs, safeFaviconUrl } from './tabsService';
 import { getHostname, isNewTabUrl } from '../utils/url';
 
 const TAB_GROUP_ID_NONE = -1;
@@ -23,38 +23,121 @@ function domainClusterId(domain: string): number {
 }
 
 function isUngroupedTab(tab: chrome.tabs.Tab): boolean {
-  return tab.groupId === undefined || tab.groupId === TAB_GROUP_ID_NONE;
+  return tab.groupId === TAB_GROUP_ID_NONE;
 }
 
 function isListableTab(tab: chrome.tabs.Tab): boolean {
-  if (tab.id === undefined) return false;
+  if (tab.id === undefined || tab.id === chrome.tabs.TAB_ID_NONE) return false;
   const url = tab.url ?? tab.pendingUrl ?? '';
   return !isNewTabUrl(url);
 }
 
-function tabTitle(tab: chrome.tabs.Tab): string {
+function tabTitle(tab: chrome.tabs.Tab, hostname: string): string {
   const url = tab.url ?? tab.pendingUrl ?? '';
-  return tab.title?.trim() || getHostname(url) || url || 'Untitled';
+  // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing
+  return tab.title?.trim() || hostname || url || 'Untitled';
 }
 
 function toGroupTabRow(tab: chrome.tabs.Tab): GroupTabRow | null {
   if (!isListableTab(tab) || tab.id === undefined) return null;
   const url = tab.url ?? tab.pendingUrl ?? '';
+  const hostname = getHostname(url);
   return {
     id: tab.id,
     windowId: tab.windowId,
-    title: tabTitle(tab),
-    hostname: getHostname(url),
+    title: tabTitle(tab, hostname),
+    hostname,
   };
 }
 
+function buildFaviconMap(tabs: readonly chrome.tabs.Tab[]): Map<number, string | undefined> {
+  const map = new Map<number, string | undefined>();
+  for (const tab of tabs) {
+    if (!isListableTab(tab) || tab.id === undefined) continue;
+    map.set(tab.id, safeFaviconUrl(tab.favIconUrl));
+  }
+  return map;
+}
+
+function buildGroupSummaries(
+  groups: readonly chrome.tabGroups.TabGroup[],
+  tabs: readonly chrome.tabs.Tab[],
+  faviconByTabId: Map<number, string | undefined>,
+  currentWindowId: number | undefined,
+): TabGroupSummary[] {
+  const tabsByGroup = new Map<number, chrome.tabs.Tab[]>();
+  const tabsByUngroupedDomain = new Map<string, chrome.tabs.Tab[]>();
+
+  for (const tab of tabs) {
+    if (!isListableTab(tab)) continue;
+    if (!isUngroupedTab(tab)) {
+      const bucket = tabsByGroup.get(tab.groupId) ?? [];
+      bucket.push(tab);
+      tabsByGroup.set(tab.groupId, bucket);
+      continue;
+    }
+    const domain = getHostname(tab.url ?? tab.pendingUrl ?? '');
+    if (domain === '') continue;
+    const bucket = tabsByUngroupedDomain.get(domain) ?? [];
+    bucket.push(tab);
+    tabsByUngroupedDomain.set(domain, bucket);
+  }
+
+  const summaries: TabGroupSummary[] = [];
+  for (const group of groups) {
+    const groupTabs = tabsByGroup.get(group.id);
+    if (groupTabs === undefined || groupTabs.length === 0) continue;
+
+    summaries.push(
+      buildClusterSummary({
+        id: group.id,
+        kind: 'group',
+        // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing
+        title: group.title?.trim() || 'Untitled group',
+        color: group.color,
+        tabs: groupTabs,
+        currentWindowId,
+        faviconByTabId,
+      }),
+    );
+  }
+
+  for (const [domain, domainTabs] of tabsByUngroupedDomain) {
+    summaries.push(
+      buildClusterSummary({
+        id: domainClusterId(domain),
+        kind: 'domain',
+        domain,
+        title: domain,
+        color: colorForDomain(domain),
+        tabs: domainTabs,
+        currentWindowId,
+        faviconByTabId,
+      }),
+    );
+  }
+
+  summaries.sort((a, b) => {
+    if (a.isInCurrentWindow !== b.isInCurrentWindow) return a.isInCurrentWindow ? -1 : 1;
+    return b.lastAccessedAt - a.lastAccessedAt;
+  });
+
+  return summaries;
+}
+
 function aggregateVisitsByDomain(
-  visits: Array<{ url: string; count: number; lastAt: number }>,
-): Map<string, { count: number; lastAt: number }> {
+  visits: readonly { url: string; count: number; lastAt: number }[],
+): {
+  byDomain: Map<string, { count: number; lastAt: number }>;
+  urlByDomain: Map<string, string>;
+} {
   const byDomain = new Map<string, { count: number; lastAt: number }>();
+  const best = new Map<string, { url: string; count: number; lastAt: number }>();
+
   for (const visit of visits) {
     const domain = getHostname(visit.url);
     if (domain === '') continue;
+
     const prev = byDomain.get(domain);
     if (prev === undefined) {
       byDomain.set(domain, { count: visit.count, lastAt: visit.lastAt });
@@ -64,38 +147,34 @@ function aggregateVisitsByDomain(
         lastAt: Math.max(prev.lastAt, visit.lastAt),
       });
     }
-  }
-  return byDomain;
-}
 
-function bestUrlByDomain(
-  visits: Array<{ url: string; count: number; lastAt: number }>,
-): Map<string, string> {
-  const best = new Map<string, { url: string; count: number; lastAt: number }>();
-  for (const visit of visits) {
-    const domain = getHostname(visit.url);
-    if (domain === '') continue;
-    const prev = best.get(domain);
+    const prevBest = best.get(domain);
     if (
-      prev === undefined ||
-      visit.count > prev.count ||
-      (visit.count === prev.count && visit.lastAt > prev.lastAt)
+      prevBest === undefined ||
+      visit.count > prevBest.count ||
+      (visit.count === prevBest.count && visit.lastAt > prevBest.lastAt)
     ) {
       best.set(domain, visit);
     }
   }
-  return new Map([...best.entries()].map(([domain, stats]) => [domain, stats.url]));
+
+  const urlByDomain = new Map<string, string>();
+  for (const [domain, stats] of best) {
+    urlByDomain.set(domain, stats.url);
+  }
+  return { byDomain, urlByDomain };
 }
 
 async function listFrequentSites(
-  groups: chrome.tabGroups.TabGroup[],
-  tabs: chrome.tabs.Tab[],
+  groups: readonly chrome.tabGroups.TabGroup[],
+  tabs: readonly chrome.tabs.Tab[],
   faviconByTabId: Map<number, string | undefined>,
 ): Promise<FrequentSite[]> {
-  const rankedVisits = await getRankedVisits(500);
-  const visitByDomain = aggregateVisitsByDomain(rankedVisits);
-  const urlByDomain = bestUrlByDomain(rankedVisits);
-  const hiddenDomains = await getHiddenFrequentDomains();
+  const [rankedVisits, hiddenDomains] = await Promise.all([
+    getRankedVisits(500),
+    getHiddenFrequentDomains(),
+  ]);
+  const { byDomain: visitByDomain, urlByDomain } = aggregateVisitsByDomain(rankedVisits);
 
   const tabsByHostname = new Map<string, chrome.tabs.Tab[]>();
   for (const tab of tabs) {
@@ -139,75 +218,26 @@ async function listFrequentSites(
   return sites;
 }
 
+/** Lists only tab/domain cluster summaries (skips frequent-sites storage reads). */
+export async function listClusterSummaries(
+  currentWindowId?: number,
+): Promise<TabGroupSummary[]> {
+  const [groups, tabs] = await Promise.all([chrome.tabGroups.query({}), chrome.tabs.query({})]);
+  const faviconByTabId = buildFaviconMap(tabs);
+  return buildGroupSummaries(groups, tabs, faviconByTabId, currentWindowId);
+}
+
 /** Lists tab groups and frequently visited domain shortcuts for the new-tab page. */
 export async function listTabGroups(
   currentWindowId: number | undefined,
 ): Promise<TabGroupsSnapshot> {
-  const [groups, tabs, openTabs] = await Promise.all([
-    chrome.tabGroups.query({}),
-    chrome.tabs.query({}),
-    queryAllTabs(),
+  const [groups, tabs] = await Promise.all([chrome.tabGroups.query({}), chrome.tabs.query({})]);
+  const faviconByTabId = buildFaviconMap(tabs);
+
+  const [summaries, frequentSites] = await Promise.all([
+    Promise.resolve(buildGroupSummaries(groups, tabs, faviconByTabId, currentWindowId)),
+    listFrequentSites(groups, tabs, faviconByTabId),
   ]);
-
-  const faviconByTabId = new Map(openTabs.map((tab) => [tab.id, tab.favIconUrl]));
-
-  const tabsByGroup = new Map<number, chrome.tabs.Tab[]>();
-  for (const tab of tabs) {
-    if (!isListableTab(tab) || tab.groupId === TAB_GROUP_ID_NONE) continue;
-    const bucket = tabsByGroup.get(tab.groupId) ?? [];
-    bucket.push(tab);
-    tabsByGroup.set(tab.groupId, bucket);
-  }
-
-  const frequentSites = await listFrequentSites(groups, tabs, faviconByTabId);
-
-  const summaries: TabGroupSummary[] = [];
-  for (const group of groups) {
-    const groupTabs = tabsByGroup.get(group.id);
-    if (groupTabs === undefined || groupTabs.length === 0) continue;
-
-    summaries.push(
-      buildClusterSummary({
-        id: group.id,
-        kind: 'group',
-        title: group.title?.trim() || 'Untitled group',
-        color: group.color,
-        tabs: groupTabs,
-        currentWindowId,
-        faviconByTabId,
-      }),
-    );
-  }
-
-  const tabsByUngroupedDomain = new Map<string, chrome.tabs.Tab[]>();
-  for (const tab of tabs) {
-    if (!isListableTab(tab) || !isUngroupedTab(tab)) continue;
-    const domain = getHostname(tab.url ?? tab.pendingUrl ?? '');
-    if (domain === '') continue;
-    const bucket = tabsByUngroupedDomain.get(domain) ?? [];
-    bucket.push(tab);
-    tabsByUngroupedDomain.set(domain, bucket);
-  }
-
-  for (const [domain, domainTabs] of tabsByUngroupedDomain) {
-    summaries.push(
-      buildClusterSummary({
-        id: domainClusterId(domain),
-        kind: 'domain',
-        domain,
-        title: domain,
-        color: colorForDomain(domain),
-        tabs: domainTabs,
-        currentWindowId,
-        faviconByTabId,
-      }),
-    );
-  }
-
-  summaries.sort((a, b) => {
-    if (a.isInCurrentWindow !== b.isInCurrentWindow) return a.isInCurrentWindow ? -1 : 1;
-    return b.lastAccessedAt - a.lastAccessedAt;
-  });
 
   return { groups: summaries, frequentSites, currentWindowId };
 }
@@ -278,10 +308,11 @@ export async function moveDomainToWindow(domain: string, targetWindowId: number)
   });
   if (matching.length === 0) return;
 
-  for (const tab of matching) {
-    if (tab.id !== undefined && tab.windowId !== targetWindowId) {
-      await moveTabToWindow(tab.id, targetWindowId);
-    }
+  const idsToMove = matching.flatMap((tab) =>
+    tab.id !== undefined && tab.windowId !== targetWindowId ? [tab.id] : [],
+  );
+  if (idsToMove.length > 0) {
+    await chrome.tabs.move(idsToMove, { windowId: targetWindowId, index: -1 });
   }
 
   const tab = [...matching].sort((a, b) => (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0))[0];

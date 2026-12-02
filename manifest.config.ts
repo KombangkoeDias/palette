@@ -25,7 +25,7 @@ export default defineManifest({
     48: 'public/icons/48.png',
     128: 'public/icons/128.png',
   },
-  permissions: ['tabs', 'tabGroups', 'storage'],
+  permissions: ['tabs', 'tabGroups', 'storage', 'alarms'],
   background: {
     service_worker: 'src/background/index.ts',
     type: 'module',

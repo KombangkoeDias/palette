@@ -1,12 +1,33 @@
-import { buildSnapshot } from './rpc';
-import { sendToTab } from './pushMessaging';
+import { SNAPSHOT_PORT_NAME, type BackgroundPush } from '../types/messages';
+import { getMru } from './mruService';
+import { getFocusedActiveTabId, queryAllTabs } from './tabsService';
 
 const BROADCAST_DEBOUNCE_MS = 150;
 
+const subscribers = new Set<chrome.runtime.Port>();
 let broadcastTimer: ReturnType<typeof setTimeout> | undefined;
 
-/** Coalesces bursts of snapshot updates into a single broadcast. */
+/**
+ * Tracks open `<Palette>` UI ports so snapshot broadcasts only run while at
+ * least one palette overlay is actually open.
+ */
+export function registerSnapshotPortListener(): void {
+  chrome.runtime.onConnect.addListener((port) => {
+    if (port.name !== SNAPSHOT_PORT_NAME) return;
+    subscribers.add(port);
+    port.onDisconnect.addListener(() => {
+      subscribers.delete(port);
+      if (subscribers.size === 0 && broadcastTimer !== undefined) {
+        clearTimeout(broadcastTimer);
+        broadcastTimer = undefined;
+      }
+    });
+  });
+}
+
+/** Coalesces bursts of snapshot updates into a single broadcast for open palettes. */
 export function scheduleSnapshotBroadcast(): void {
+  if (subscribers.size === 0) return;
   if (broadcastTimer !== undefined) clearTimeout(broadcastTimer);
   broadcastTimer = setTimeout(() => {
     broadcastTimer = undefined;
@@ -15,12 +36,27 @@ export function scheduleSnapshotBroadcast(): void {
 }
 
 async function broadcastSnapshot(): Promise<void> {
-  const tabs = await chrome.tabs.query({});
-  await Promise.all(
-    tabs.map(async (tab) => {
-      if (tab.id === undefined) return;
-      const snapshot = await buildSnapshot(tab.id);
-      await sendToTab(tab.id, { type: 'SNAPSHOT_CHANGED', snapshot });
-    }),
-  );
+  if (subscribers.size === 0) return;
+
+  const [tabs, mru] = await Promise.all([queryAllTabs(), getMru()]);
+  if (subscribers.size === 0) return;
+
+  let fallbackTabId: number | undefined;
+  const needsFallback = [...subscribers].some((port) => port.sender?.tab?.id === undefined);
+  if (needsFallback) {
+    fallbackTabId = await getFocusedActiveTabId();
+  }
+
+  for (const port of [...subscribers]) {
+    const currentTabId = port.sender?.tab?.id ?? fallbackTabId;
+    const message: BackgroundPush = {
+      type: 'SNAPSHOT_CHANGED',
+      snapshot: { tabs, mru, currentTabId },
+    };
+    try {
+      port.postMessage(message);
+    } catch {
+      subscribers.delete(port);
+    }
+  }
 }

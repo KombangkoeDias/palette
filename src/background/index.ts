@@ -1,6 +1,7 @@
+import { registerAutoClose } from './autoCloseService';
 import { isRpcRequest } from '../types/messages';
 import { handleRpc } from './rpc';
-import { cleanupSingletonGroups, handleTabNavigation } from './groupingService';
+import { handleTabNavigation, scheduleSingletonGroupCleanup } from './groupingService';
 import {
   handleTabActivatedMru,
   handleTabUrlUpdatedMru,
@@ -11,7 +12,7 @@ import { sendToTab } from './pushMessaging';
 import { performTabNavigation } from './tabNavigation';
 import { registerOmnibox } from './omniboxService';
 import { registerNewTabDeduper } from './newTabService';
-import { scheduleSnapshotBroadcast } from './snapshotBroadcast';
+import { registerSnapshotPortListener, scheduleSnapshotBroadcast } from './snapshotBroadcast';
 
 /**
  * Palette background service worker.
@@ -31,6 +32,8 @@ const TOGGLE_GROUP_COMMAND = 'toggle-palette-group';
 const PREVIOUS_TAB_COMMAND = 'previous-tab';
 const NEXT_TAB_COMMAND = 'next-tab';
 
+registerSnapshotPortListener();
+registerAutoClose();
 registerOmnibox();
 registerNewTabDeduper();
 
@@ -92,27 +95,22 @@ chrome.tabs.onActivated.addListener((activeInfo) => {
 chrome.tabs.onRemoved.addListener((tabId) => {
   clearPendingActivationMru(tabId);
   scheduleSnapshotBroadcast();
-  void cleanupSingletonGroups();
+  scheduleSingletonGroupCleanup();
 });
 chrome.tabs.onMoved.addListener(scheduleSnapshotBroadcast);
 chrome.tabs.onAttached.addListener(scheduleSnapshotBroadcast);
 chrome.tabs.onDetached.addListener(() => {
   scheduleSnapshotBroadcast();
-  void cleanupSingletonGroups();
+  scheduleSingletonGroupCleanup();
 });
 chrome.tabGroups.onUpdated.addListener(scheduleSnapshotBroadcast);
-chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   if (changeInfo.url !== undefined) {
     void handleTabNavigation(tabId);
     handleTabUrlUpdatedMru(tabId, changeInfo.url);
   }
   if (changeInfo.status === 'complete') {
-    void chrome.tabs
-      .get(tabId)
-      .then((tab) => {
-        handleTabCompleteMru(tabId, tab.url ?? tab.pendingUrl ?? '');
-      })
-      .catch(() => undefined);
+    handleTabCompleteMru(tabId, tab.url ?? tab.pendingUrl ?? '');
   }
 
   // Only rebroadcast on fields the palette actually displays.

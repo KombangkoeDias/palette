@@ -284,3 +284,39 @@ body {
     ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
   font-size: 11px;
 }
+
+.opt__auto-close {
+  border: 0;
+  padding: 0;
+  margin: 18px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-size: 13px;
+}
+.opt__auto-close:disabled {
+  opacity: 0.5;
+}
+.opt__timeout {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.opt__auto-close input[type='number'],
+.opt__auto-close select,
+.opt__auto-close textarea {
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px;
+  font: inherit;
+}
+.opt__auto-close input[type='number'] {
+  width: 100px;
+}
+.opt__auto-close textarea {
+  width: 100%;
+  resize: vertical;
+}

@@ -1,6 +1,6 @@
 import type { TabGroupSummary } from '../types/groups';
 import { clusterRefFromSummary } from '../types/groups';
-import { focusCluster, listTabGroups } from './groupsService';
+import { focusCluster, listClusterSummaries } from './groupsService';
 import { filterGroups } from '../utils/groupSearch';
 
 const GROUP_CONTENT_PREFIX = 'palette-group:';
@@ -56,7 +56,7 @@ function formatSuggestion(cluster: TabGroupSummary): string {
 
 /** Wires address-bar tab search via the chrome.omnibox API. */
 export function registerOmnibox(): void {
-  chrome.omnibox.setDefaultSuggestion({
+  void chrome.omnibox.setDefaultSuggestion({
     description: 'Search open tabs by site or group name',
   });
 
@@ -64,10 +64,10 @@ export function registerOmnibox(): void {
 
   chrome.omnibox.onInputChanged.addListener((text, suggest) => {
     const seq = ++requestSeq;
-    void listTabGroups(undefined)
-      .then((snapshot) => {
+    void listClusterSummaries(undefined)
+      .then((groups) => {
         if (seq !== requestSeq) return;
-        const matches = filterGroups(snapshot.groups, text).slice(0, MAX_SUGGESTIONS);
+        const matches = filterGroups(groups, text).slice(0, MAX_SUGGESTIONS);
         suggest(
           matches.map((cluster) => ({
             content: clusterContent(cluster),
@@ -89,8 +89,8 @@ export function registerOmnibox(): void {
         return;
       }
 
-      const snapshot = await listTabGroups(undefined);
-      const match = filterGroups(snapshot.groups, text)[0];
+      const groups = await listClusterSummaries(undefined);
+      const match = filterGroups(groups, text)[0];
       if (match !== undefined) await focusCluster(clusterRefFromSummary(match));
     })().catch((error: unknown) => {
       console.error('[Palette] omnibox navigation failed', error);

@@ -21,25 +21,33 @@ export function isNewTabUrl(url: string): boolean {
     return true;
   }
 
+  // Fast-path normal web pages (99%+ of tabs) without lowercasing or `new URL()`.
+  if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) {
+    return false;
+  }
+
   const lower = trimmed.toLowerCase();
+  if (lower.startsWith('https://') || lower.startsWith('http://')) {
+    return false;
+  }
   if (
-    lower.startsWith('chrome://newtab')
-    || lower.startsWith('edge://newtab')
-    || lower.startsWith('chrome-search://local')
+    lower.startsWith('chrome://newtab') ||
+    lower.startsWith('edge://newtab') ||
+    lower.startsWith('chrome-search://local')
   ) {
     return true;
   }
 
-  try {
-    const { protocol, pathname } = new URL(trimmed);
-    if (protocol === 'chrome-extension:' && pathname.includes('/newtab')) {
-      return true;
-    }
-  } catch {
-    // malformed URL
+  if (!lower.startsWith('chrome-extension://')) {
+    return false;
   }
 
-  return false;
+  try {
+    const { protocol, pathname } = new URL(trimmed);
+    return protocol === 'chrome-extension:' && pathname.includes('/newtab');
+  } catch {
+    return false;
+  }
 }
 
 /**

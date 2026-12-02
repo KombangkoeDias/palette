@@ -11,6 +11,7 @@ import { HUD_DISMISS_MESSAGE, HUD_WALK_SESSION_KEY } from '../constants/hudWalk'
 import { sendRpc } from '../services/messaging';
 import { ensureOverlayHost, setOverlayVisible } from '../utils/dom';
 import {
+  defaultBackHotkey,
   matchesHotkey,
   modifiersFromEvent,
   modifiersFromHotkey,
@@ -20,6 +21,27 @@ import {
 // If both the background command and the in-page interceptor react to the same
 // keypress, ignore the second toggle that lands within this window.
 const TOGGLE_DEBOUNCE_MS = 150;
+
+export type BootstrapEvent =
+  | {
+      kind: 'toggle';
+      scope: PaletteScope;
+      groupId?: number | undefined;
+      resolveCurrentTabGroup?: boolean | undefined;
+      at: number;
+    }
+  | {
+      kind: 'show-switcher';
+      tabs: PaletteTab[];
+      activeIndex: number;
+      walkToken: number;
+      modifiers: ChordModifiers | null;
+    }
+  | { kind: 'dismiss-hud' };
+
+interface AppProps {
+  initialEvents?: readonly BootstrapEvent[] | undefined;
+}
 
 interface SwitcherState {
   tabs: PaletteTab[];
@@ -32,25 +54,124 @@ interface PaletteState {
   filterGroupId?: number | undefined;
 }
 
+interface InitialOverlayState {
+  palette: PaletteState;
+  switcher: SwitcherState | null;
+  lastToggleAt: number;
+  walkModifiers: ChordModifiers | null;
+  currentWalkToken: number;
+  dismissedWalkToken: number;
+  needsGroupResolve: boolean;
+}
+
 const CLOSED_PALETTE: PaletteState = { open: false, scope: 'all' };
+
+function nextPaletteState(
+  prev: PaletteState,
+  scope: PaletteScope,
+  groupId: number | undefined,
+  withinDebounce: boolean,
+): PaletteState {
+  const resolvedGroupId = scope === 'group' ? (groupId ?? prev.filterGroupId) : undefined;
+
+  // A second handler often fires within a few ms (content script + manifest
+  // command). Merge into the open palette instead of closing or no-op'ing.
+  if (withinDebounce) {
+    if (!prev.open) {
+      return { open: true, scope, filterGroupId: resolvedGroupId };
+    }
+    if (prev.scope !== scope) {
+      return { open: true, scope, filterGroupId: resolvedGroupId };
+    }
+    if (
+      scope === 'group' &&
+      resolvedGroupId !== undefined &&
+      prev.filterGroupId !== resolvedGroupId
+    ) {
+      return { ...prev, filterGroupId: resolvedGroupId };
+    }
+    return prev;
+  }
+
+  const sameMode =
+    prev.open &&
+    prev.scope === scope &&
+    (scope === 'all' || prev.filterGroupId === resolvedGroupId);
+  if (sameMode) return CLOSED_PALETTE;
+  return { open: true, scope, filterGroupId: resolvedGroupId };
+}
+
+function reduceBootstrapEvents(
+  events: readonly BootstrapEvent[] | undefined,
+): InitialOverlayState {
+  let palette: PaletteState = CLOSED_PALETTE;
+  let switcher: SwitcherState | null = null;
+  let lastToggleAt = 0;
+  let walkModifiers: ChordModifiers | null = null;
+  let currentWalkToken = 0;
+  let dismissedWalkToken = 0;
+  let needsGroupResolve = false;
+
+  if (!events || events.length === 0) {
+    return {
+      palette,
+      switcher,
+      lastToggleAt,
+      walkModifiers,
+      currentWalkToken,
+      dismissedWalkToken,
+      needsGroupResolve,
+    };
+  }
+
+  const fallbackModifiers = modifiersFromHotkey(defaultBackHotkey());
+
+  for (const event of events) {
+    if (event.kind === 'toggle') {
+      const withinDebounce = lastToggleAt > 0 && event.at - lastToggleAt < TOGGLE_DEBOUNCE_MS;
+      lastToggleAt = event.at;
+      palette = nextPaletteState(palette, event.scope, event.groupId, withinDebounce);
+      if (event.resolveCurrentTabGroup === true) needsGroupResolve = true;
+    } else if (event.kind === 'show-switcher') {
+      if (shouldAcceptHudShow(event.walkToken, dismissedWalkToken, currentWalkToken)) {
+        currentWalkToken = Math.max(currentWalkToken, event.walkToken);
+        walkModifiers = event.modifiers ?? walkModifiers ?? fallbackModifiers;
+        switcher = { tabs: event.tabs, activeIndex: event.activeIndex };
+      }
+    } else {
+      dismissedWalkToken = currentWalkToken;
+      switcher = null;
+      walkModifiers = null;
+    }
+  }
+
+  return {
+    palette,
+    switcher,
+    lastToggleAt,
+    walkModifiers,
+    currentWalkToken,
+    dismissedWalkToken,
+    needsGroupResolve,
+  };
+}
 
 /**
  * Root content-script component.
  *
- * Owns only the open/closed state of the overlay. When closed it renders
- * nothing, so the palette has zero runtime cost while idle. The heavy lifting
- * (data, search, keyboard) lives in {@link Palette}, which mounts fresh on each
- * open and therefore always starts from an up-to-date snapshot.
+ * Owns only the open/closed state of the overlay. Mounted lazily on the first
+ * palette or HUD trigger in a tab so idle pages never load React or Fuse.js.
  */
-export function App(): React.ReactElement | null {
-  const [palette, setPalette] = useState<PaletteState>(CLOSED_PALETTE);
-  const [switcher, setSwitcher] = useState<SwitcherState | null>(null);
-  const lastToggleAt = useRef(0);
+export function App({ initialEvents }: AppProps): React.ReactElement | null {
+  const [initial] = useState(() => reduceBootstrapEvents(initialEvents));
+  const [palette, setPalette] = useState<PaletteState>(initial.palette);
+  const [switcher, setSwitcher] = useState<SwitcherState | null>(initial.switcher);
+  const lastToggleAt = useRef(initial.lastToggleAt);
   /** Modifiers held when the current HUD walk chord started (from settings). */
-  const walkModifiersRef = useRef<ChordModifiers | null>(null);
-  const switcherVisibleRef = useRef(false);
-  const currentWalkTokenRef = useRef(0);
-  const dismissedWalkTokenRef = useRef(0);
+  const walkModifiersRef = useRef<ChordModifiers | null>(initial.walkModifiers);
+  const switcherVisibleRef = useRef(initial.switcher !== null);
+  const currentWalkTokenRef = useRef(initial.currentWalkToken);
+  const dismissedWalkTokenRef = useRef(initial.dismissedWalkToken);
   const settings = useSettings();
   const hotkeyRef = useRef(settings.toggleHotkey);
   const groupHotkeyRef = useRef(settings.toggleGroupHotkey);
@@ -130,39 +251,9 @@ export function App(): React.ReactElement | null {
   const openPalette = useCallback((scope: PaletteScope, groupId?: number) => {
     ensureOverlayHost();
     const now = Date.now();
-    const withinDebounce = now - lastToggleAt.current < TOGGLE_DEBOUNCE_MS;
+    const withinDebounce = lastToggleAt.current > 0 && now - lastToggleAt.current < TOGGLE_DEBOUNCE_MS;
     lastToggleAt.current = now;
-
-    setPalette((prev) => {
-      const resolvedGroupId =
-        scope === 'group' ? (groupId ?? prev.filterGroupId) : undefined;
-
-      // A second handler often fires within a few ms (content script + manifest
-      // command). Merge into the open palette instead of closing or no-op'ing.
-      if (withinDebounce) {
-        if (!prev.open) {
-          return { open: true, scope, filterGroupId: resolvedGroupId };
-        }
-        if (prev.scope !== scope) {
-          return { open: true, scope, filterGroupId: resolvedGroupId };
-        }
-        if (
-          scope === 'group' &&
-          resolvedGroupId !== undefined &&
-          prev.filterGroupId !== resolvedGroupId
-        ) {
-          return { ...prev, filterGroupId: resolvedGroupId };
-        }
-        return prev;
-      }
-
-      const sameMode =
-        prev.open &&
-        prev.scope === scope &&
-        (scope === 'all' || prev.filterGroupId === resolvedGroupId);
-      if (sameMode) return CLOSED_PALETTE;
-      return { open: true, scope, filterGroupId: resolvedGroupId };
-    });
+    setPalette((prev) => nextPaletteState(prev, scope, groupId, withinDebounce));
   }, []);
 
   const toggleAll = useCallback(() => {
@@ -177,14 +268,19 @@ export function App(): React.ReactElement | null {
     });
   }, []);
 
-  const toggleGroup = useCallback(() => {
-    openPalette('group');
-    void chrome.tabs.getCurrent().then((tab) => {
-      const groupId =
-        tab?.groupId !== undefined && tab.groupId !== -1 ? tab.groupId : undefined;
+  const resolveCurrentTabGroupFilter = useCallback(() => {
+    const tabsApi = (chrome as { tabs?: typeof chrome.tabs }).tabs;
+    if (typeof tabsApi?.getCurrent !== 'function') return;
+    void tabsApi.getCurrent().then((tab) => {
+      const groupId = tab?.groupId !== undefined && tab.groupId !== -1 ? tab.groupId : undefined;
       if (groupId !== undefined) applyGroupFilter(groupId);
     });
-  }, [openPalette, applyGroupFilter]);
+  }, [applyGroupFilter]);
+
+  const toggleGroup = useCallback(() => {
+    openPalette('group');
+    resolveCurrentTabGroupFilter();
+  }, [openPalette, resolveCurrentTabGroupFilter]);
 
   const showSwitcher = useCallback((next: SwitcherState, walkToken: number) => {
     if (!shouldAcceptHudShow(walkToken, dismissedWalkTokenRef.current, currentWalkTokenRef.current)) {
@@ -192,12 +288,16 @@ export function App(): React.ReactElement | null {
     }
     ensureOverlayHost();
     currentWalkTokenRef.current = Math.max(currentWalkTokenRef.current, walkToken);
-    if (walkModifiersRef.current === null) {
-      walkModifiersRef.current = modifiersFromHotkey(backHotkeyRef.current);
-    }
+    walkModifiersRef.current ??= modifiersFromHotkey(backHotkeyRef.current);
     switcherVisibleRef.current = true;
     setSwitcher(next);
   }, []);
+
+  useEffect(() => {
+    if (initial.needsGroupResolve) {
+      resolveCurrentTabGroupFilter();
+    }
+  }, [initial.needsGroupResolve, resolveCurrentTabGroupFilter]);
 
   useEffect(() => {
     const listener = (message: unknown): void => {
@@ -239,7 +339,8 @@ export function App(): React.ReactElement | null {
   // Iframes (Notion editors, etc.) post this when they detect modifier release.
   useEffect(() => {
     const onMessage = (event: MessageEvent): void => {
-      if (event.data?.type !== HUD_DISMISS_MESSAGE) return;
+      const data = event.data as { type?: unknown } | null | undefined;
+      if (data?.type !== HUD_DISMISS_MESSAGE) return;
       dismissHudFromExternalSignal();
     };
     window.addEventListener('message', onMessage);
@@ -251,7 +352,9 @@ export function App(): React.ReactElement | null {
   useEffect(() => {
     if (palette.open) document.documentElement.setAttribute(PALETTE_OPEN_ATTR, '');
     else document.documentElement.removeAttribute(PALETTE_OPEN_ATTR);
-    return () => document.documentElement.removeAttribute(PALETTE_OPEN_ATTR);
+    return () => {
+      document.documentElement.removeAttribute(PALETTE_OPEN_ATTR);
+    };
   }, [palette.open]);
 
   useEffect(() => {
@@ -298,8 +401,27 @@ export function App(): React.ReactElement | null {
       endHudWalkIfModifiersReleased(event);
     };
 
+    // Window capture runs before document-level page shortcuts (YouTube, etc.).
+    window.addEventListener('keydown', onKeyDown, { capture: true });
+    window.addEventListener('keyup', onKeyUp, { capture: true });
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, { capture: true });
+      window.removeEventListener('keyup', onKeyUp, { capture: true });
+    };
+  }, [toggleAll, toggleGroup, navigateHistory, matchesNavHotkey, endHudWalkIfModifiersReleased]);
+
+  // Only attach pointer listeners while the HUD switcher is visible so idle
+  // pages pay zero per-mousemove listener cost.
+  const isSwitcherOpen = switcher !== null;
+  useEffect(() => {
+    if (!isSwitcherOpen) return;
+
     const onPointer = (event: Event): void => {
-      if (!(event instanceof MouseEvent) && !(event instanceof PointerEvent) && !(event instanceof WheelEvent)) {
+      if (
+        !(event instanceof MouseEvent) &&
+        !(event instanceof PointerEvent) &&
+        !(event instanceof WheelEvent)
+      ) {
         return;
       }
       const walkModifiers = walkModifiersRef.current;
@@ -307,18 +429,13 @@ export function App(): React.ReactElement | null {
       finishHudWalk();
     };
 
-    // Window capture runs before document-level page shortcuts (YouTube, etc.).
-    window.addEventListener('keydown', onKeyDown, { capture: true });
-    window.addEventListener('keyup', onKeyUp, { capture: true });
     window.addEventListener('pointermove', onPointer, { capture: true, passive: true });
     window.addEventListener('pointerdown', onPointer, { capture: true, passive: true });
     return () => {
-      window.removeEventListener('keydown', onKeyDown, { capture: true });
-      window.removeEventListener('keyup', onKeyUp, { capture: true });
       window.removeEventListener('pointermove', onPointer, { capture: true });
       window.removeEventListener('pointerdown', onPointer, { capture: true });
     };
-  }, [toggleAll, toggleGroup, navigateHistory, matchesNavHotkey, endHudWalkIfModifiersReleased, finishHudWalk]);
+  }, [isSwitcherOpen, finishHudWalk]);
 
   const close = useCallback(() => {
     setPalette(CLOSED_PALETTE);

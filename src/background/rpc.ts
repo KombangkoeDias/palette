@@ -1,6 +1,11 @@
 import type { PaletteSnapshot, RpcRequest, RpcResponseMap } from '../types/messages';
 import type { PaletteAction } from '../commands/types';
-import { activateTab, moveTabToWindow, queryAllTabs } from './tabsService';
+import {
+  activateTab,
+  getFocusedActiveTabId,
+  moveTabToWindow,
+  queryAllTabs,
+} from './tabsService';
 import { getMru } from './mruService';
 import { commitHudWalkNow, getHudVisibleTabId, getPendingHudTabId } from './hudMruCommit';
 import { recordGenuineVisit, markGenuineActiveTab } from './mruRecording';
@@ -26,15 +31,6 @@ export async function buildSnapshot(currentTabId?: number): Promise<PaletteSnaps
   const [tabs, mru] = await Promise.all([queryAllTabs(), getMru()]);
   const resolvedCurrent = currentTabId ?? (await getFocusedActiveTabId());
   return { tabs, mru, currentTabId: resolvedCurrent };
-}
-
-async function getFocusedActiveTabId(): Promise<number | undefined> {
-  try {
-    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-    return tab?.id;
-  } catch {
-    return undefined;
-  }
 }
 
 type RpcResult = RpcResponseMap[RpcRequest['type']];

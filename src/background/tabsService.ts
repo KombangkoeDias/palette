@@ -15,7 +15,7 @@ import { getHostname, isLocalHost, isNewTabUrl } from '../utils/url';
  * Access prompt, so we let those tabs fall back to the letter avatar instead.
  * `data:` favicons are always safe (no network request).
  */
-function safeFaviconUrl(favIconUrl: string | undefined): string | undefined {
+export function safeFaviconUrl(favIconUrl: string | undefined): string | undefined {
   if (favIconUrl === undefined || favIconUrl === '') return undefined;
   if (favIconUrl.startsWith('data:')) return favIconUrl;
   try {
@@ -38,6 +38,7 @@ function toPaletteTab(
   const url = tab.url ?? tab.pendingUrl ?? '';
   if (isNewTabUrl(url)) return null;
 
+  const hostname = getHostname(url);
   const groupId = tab.groupId !== TAB_GROUP_ID_NONE ? tab.groupId : undefined;
   const group = groupId !== undefined ? groups.get(groupId) : undefined;
 
@@ -47,9 +48,9 @@ function toPaletteTab(
     // `||` (not `??`) is intentional: empty/whitespace titles should fall
     // through to the next best label.
     // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing
-    title: tab.title?.trim() || getHostname(url) || url || 'Untitled',
+    title: tab.title?.trim() || hostname || url || 'Untitled',
     url,
-    hostname: getHostname(url),
+    hostname,
     favIconUrl: safeFaviconUrl(tab.favIconUrl),
     pinned: tab.pinned,
     audible: tab.audible ?? false,
@@ -63,15 +64,20 @@ function toPaletteTab(
 
 /** Projects the given tab ids into {@link PaletteTab}s, preserving order and skipping any that vanished. */
 export async function getTabsByIds(ids: readonly number[]): Promise<PaletteTab[]> {
-  const groups = await loadGroupMap();
+  if (ids.length === 0) return [];
+
+  const [rawTabs, groups] = await Promise.all([chrome.tabs.query({}), loadGroupMap()]);
+  const byId = new Map<number, chrome.tabs.Tab>();
+  for (const tab of rawTabs) {
+    if (tab.id !== undefined) byId.set(tab.id, tab);
+  }
+
   const result: PaletteTab[] = [];
   for (const id of ids) {
-    try {
-      const projected = toPaletteTab(await chrome.tabs.get(id), groups);
-      if (projected) result.push(projected);
-    } catch {
-      // Tab closed between snapshot and lookup — skip it.
-    }
+    const raw = byId.get(id);
+    if (raw === undefined) continue;
+    const projected = toPaletteTab(raw, groups);
+    if (projected) result.push(projected);
   }
   return result;
 }
@@ -79,6 +85,16 @@ export async function getTabsByIds(ids: readonly number[]): Promise<PaletteTab[]
 async function loadGroupMap(): Promise<Map<number, chrome.tabGroups.TabGroup>> {
   const groups = await chrome.tabGroups.query({});
   return new Map(groups.map((group) => [group.id, group]));
+}
+
+/** Returns the active tab id in the last focused window, if any. */
+export async function getFocusedActiveTabId(): Promise<number | undefined> {
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    return tab?.id;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Returns every open tab across all normal windows. */

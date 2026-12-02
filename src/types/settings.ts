@@ -34,7 +34,17 @@ export type PaletteScope = 'all' | 'group';
 
 export type Theme = 'dark' | 'light';
 
+export interface AutoCloseSettings {
+  enabled: boolean;
+  duration: number;
+  unit: 'minutes' | 'hours' | 'days';
+  excludePinned: boolean;
+  excludeAudible: boolean;
+  excludedDomains: string[];
+}
+
 export interface Settings {
+  autoClose: AutoCloseSettings;
   /** In-page chord that opens/closes the palette (intercepted by the content script). */
   toggleHotkey: Hotkey;
   /** In-page chord that opens the palette scoped to the current tab group. */
