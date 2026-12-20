@@ -4,16 +4,16 @@ import type { PaletteItem } from '../commands/types';
 import { useTabs } from '../hooks/useTabs';
 import { useSearch } from '../hooks/useSearch';
 import { useKeyboardNav } from '../hooks/useKeyboardNav';
-import { useSettings } from '../hooks/useSettings';
 import { sendRpc } from '../services/messaging';
 import { SearchInput } from './SearchInput';
 import { ResultList } from './ResultList';
 import { Footer } from './Footer';
 
-import type { PaletteScope } from '../types/settings';
+import type { Keymap, PaletteScope } from '../types/settings';
 
 interface PaletteProps {
   scope: PaletteScope;
+  keymap: Keymap;
   filterGroupId?: number | undefined;
   initialQuery?: string | undefined;
   onClose: () => void;
@@ -28,6 +28,7 @@ interface PaletteProps {
  */
 export function Palette({
   scope,
+  keymap,
   filterGroupId,
   initialQuery = '',
   onClose,
@@ -35,7 +36,6 @@ export function Palette({
   const [query, setQuery] = useState(initialQuery);
   const snapshot = useTabs();
   const items = useSearch(query, snapshot, { scope, filterGroupId });
-  const settings = useSettings();
   const inputRef = useRef<HTMLInputElement>(null);
 
   const runAction = useCallback(
@@ -70,7 +70,7 @@ export function Palette({
 
   const { activeIndex, setActiveIndex, handleKeyDown } = useKeyboardNav({
     itemCount: items?.length ?? 0,
-    keymap: settings.keymap,
+    keymap,
     onSelect,
     onSelectAlt,
     onClose,
@@ -152,7 +152,7 @@ export function Palette({
               onSelectAlt={onSelectAlt}
               onHover={setActiveIndex}
             />
-            <Footer count={items.length} keymap={settings.keymap} />
+            <Footer count={items.length} keymap={keymap} />
           </>
         )}
       </div>

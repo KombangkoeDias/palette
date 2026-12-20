@@ -15,14 +15,21 @@ const providers: readonly CommandProvider[] = [createTabProvider()];
  * list. Providers return their own results best-first; we then merge by score
  * so results from multiple sources interleave sensibly.
  */
-export async function searchCommands(
+export function searchCommands(
   query: string,
   context: ProviderContext,
-): Promise<PaletteItem[]> {
-  const grouped = await Promise.all(
-    // Wrap in Promise.resolve so sync and async providers compose uniformly.
-    providers.map((provider) => Promise.resolve(provider.getItems(query, context))),
-  );
+): PaletteItem[] | Promise<PaletteItem[]> {
+  // A single provider is already sorted. Keep synchronous results synchronous
+  // so React can render the list in the same commit as the snapshot.
+  const grouped = providers.map((provider) => provider.getItems(query, context));
+  if (grouped.length === 1 && grouped[0]) return grouped[0];
+  if (grouped.every((group): group is PaletteItem[] => Array.isArray(group))) {
+    return mergeResults(grouped);
+  }
+  return Promise.all(grouped.map((group) => Promise.resolve(group))).then(mergeResults);
+}
+
+function mergeResults(grouped: PaletteItem[][]): PaletteItem[] {
   const items = grouped.flat();
 
   // Stable sort by score; items without a score sink to the bottom.

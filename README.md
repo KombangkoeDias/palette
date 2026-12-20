@@ -31,7 +31,7 @@ The MVP does exactly one thing — switch tabs — but it's built on an extensib
 - **Search within current group**: **Cmd + Shift + J** (**Ctrl + Shift + J** on Windows/Linux) opens the palette filtered to tabs in the current tab group only.
 - **New tab tab manager**: opening a new tab shows a random scenic wallpaper from a curated set of 100 Unsplash landscapes, with a frosted-glass panel — **Frequent sites** (most-visited domains from your browsing history, grouped or not, 2×5 grid with favicons) above **Open tabs** (native tab groups plus ungrouped tabs clustered by domain, with search, **Move here**, and **Go to** on each card). If a new-tab page is already open in the same window, **Cmd + T** opens a fresh one and closes the old new-tab page in that window (one new-tab page per window). Type **`grp` + Space** in the address bar (on new tab or anywhere) to fuzzy-search open tabs and jump straight to one.
 - **Polished UI**: dark theme, rounded corners, soft shadow, blurred backdrop, and fade animations — rendered in a Shadow DOM so no page styles leak in or out.
-- **Fast at scale**: the search index is rebuilt only when your tabs change, and rows are memoized, so it stays responsive with hundreds of tabs.
+- **Fast at scale**: the recent-tabs view needs no search index. Typing builds one on demand, and only rows near the visible area are rendered.
 
 ---
 
@@ -115,7 +115,7 @@ Cmd/Ctrl+J ──> content-script interceptor / chrome.commands ──> toggle p
 ```
 
 - The **background service worker** is the single owner of Chrome APIs. It serves typed RPC requests (read a snapshot, run an action) and broadcasts a fresh snapshot to open tabs whenever the tab set changes.
-- When opening the palette before the UI has loaded, the **content script** immediately focuses a native search field in a **Shadow DOM**. React takes over in the same host with the text already entered and shows a loading state until results arrive. Idle pages don't mount the overlay or load React or Fuse.js.
+- On a cold open, the **content script** starts the live tab subscription and snapshot request in parallel with loading the UI. It immediately focuses a native field in a **Shadow DOM**. React takes over with the text already entered and the latest snapshot. Closing drops the subscription and snapshot; reopening requests fresh data. Idle pages don't mount the overlay or load React or Fuse.js.
 - The UI never calls Chrome APIs directly — it dispatches serializable **actions** that the background performs.
 
 ---
@@ -153,7 +153,7 @@ src/
 
 - **Shadow DOM overlay (content script), not a popup.** A toolbar popup can't be centered over the page and can't deliver a Spotlight-style experience. Injecting a Shadow DOM overlay gives full control over placement and bulletproof style isolation.
 - **Background as the source of truth.** Content scripts can't access `chrome.tabs`. Centralizing all Chrome access in the worker keeps the UI pure, testable, and free of permissions concerns, and makes future commands a matter of adding an action handler.
-- **Snapshot push + UI-side search.** The worker pushes a serializable tab snapshot; the UI builds the Fuse index from it. The index is rebuilt only when the snapshot changes (reference equality), so typing never rebuilds it — the key to staying fast at 500+ tabs.
+- **Snapshot push + UI-side search.** The worker pushes serializable snapshots to open palettes. A non-empty query builds the Fuse index on demand; subsequent keystrokes reuse it while the filtered tab array is unchanged. Keyboard selection uses the entire ranked list, including rows outside the rendered window.
 - **Command provider abstraction.** Every result source implements `CommandProvider`. The registry aggregates and ranks across providers, so adding bookmarks/history/AI later is additive, not a refactor.
 - **Actions as data.** Side effects are serializable `PaletteAction` objects executed by the worker — a clean, type-safe boundary between "what to do" (UI) and "how to do it" (background).
 - **MRU keyed by URL.** Tab ids are unstable across restarts; URLs identify the same destination over time, so recency survives restarts. Stored in `chrome.storage.local`.

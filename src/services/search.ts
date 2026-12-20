@@ -50,7 +50,7 @@ export function createTabFuse(tabs: readonly PaletteTab[]): Fuse<PaletteTab> {
  */
 export function searchTabs(
   query: string,
-  fuse: Fuse<PaletteTab>,
+  getFuse: (tabs: readonly PaletteTab[]) => Fuse<PaletteTab>,
   tabs: readonly PaletteTab[],
   mru: readonly string[],
 ): ScoredTab[] {
@@ -60,10 +60,12 @@ export function searchTabs(
   const q = trimmed.toLowerCase();
   const mruRank = buildMruRank(mru);
 
-  const scored = fuse.search(trimmed).map<ScoredTab>(({ item, score }) => ({
-    tab: item,
-    score: adjustScore(score ?? 1, q, item, mruRank, mru.length),
-  }));
+  const scored = getFuse(tabs)
+    .search(trimmed)
+    .map<ScoredTab>(({ item, score }) => ({
+      tab: item,
+      score: adjustScore(score ?? 1, q, item, mruRank, mru.length),
+    }));
 
   scored.sort((a, b) => a.score - b.score);
   return scored;

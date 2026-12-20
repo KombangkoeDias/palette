@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { onExecute } from './index';
+import { stopTabSession } from '../services/tabSession';
 import type { BackgroundPush } from '../types/messages';
 import type { AppProps } from './App';
 
@@ -25,6 +26,8 @@ function key(key: string, metaKey = true, shiftKey = false): Event {
 
 describe('cold palette open', () => {
   let push: (message: BackgroundPush) => void;
+  const fetchTabs = vi.fn().mockResolvedValue({ tabs: [], mru: [] });
+  const disconnect = vi.fn();
 
   beforeEach(() => {
     opening.input.value = '';
@@ -33,6 +36,8 @@ describe('cold palette open', () => {
     const onChanged = { addListener: vi.fn(), removeListener: vi.fn() };
     vi.stubGlobal('chrome', {
       runtime: {
+        sendMessage: fetchTabs,
+        connect: () => ({ onMessage: onChanged, onDisconnect: onChanged, disconnect }),
         onMessage: {
           addListener(listener: typeof push) {
             push = listener;
@@ -51,6 +56,7 @@ describe('cold palette open', () => {
   });
 
   afterEach(() => {
+    stopTabSession();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     vi.clearAllMocks();
@@ -58,12 +64,15 @@ describe('cold palette open', () => {
 
   it('opens synchronously and hands the latest input to a single React mount', async () => {
     expect(showOpeningPalette).not.toHaveBeenCalled();
+    expect(fetchTabs).not.toHaveBeenCalled();
     expect(key('j').defaultPrevented).toBe(true);
+    expect(fetchTabs).toHaveBeenCalledWith({ type: 'GET_SNAPSHOT' });
     expect(showOpeningPalette).toHaveBeenCalledOnce();
     expect(mountPalette).not.toHaveBeenCalled();
     opening.input.value = 'docs';
     push({ type: 'TOGGLE_PALETTE' });
     expect(showOpeningPalette).toHaveBeenCalledTimes(1);
+    expect(fetchTabs).toHaveBeenCalledOnce();
 
     await vi.dynamicImportSettled();
     expect(mountPalette).toHaveBeenCalledTimes(1);
@@ -94,6 +103,7 @@ describe('cold palette open', () => {
     if (action === 'escape') key('Escape', false);
     else key('j');
     expect(opening.dismiss).toHaveBeenCalledOnce();
+    expect(disconnect).toHaveBeenCalledOnce();
     await vi.dynamicImportSettled();
     expect(mountPalette.mock.calls[0]?.[0].initialPalette?.open).toBe(false);
   });
@@ -103,6 +113,7 @@ describe('cold palette open', () => {
     push({ type: 'DISMISS_HUD' });
     await vi.dynamicImportSettled();
     expect(showOpeningPalette).not.toHaveBeenCalled();
+    expect(fetchTabs).not.toHaveBeenCalled();
     expect(mountPalette.mock.calls[0]?.[0].initialEvents?.map((event) => event.kind)).toEqual([
       'show-switcher',
       'dismiss-hud',
@@ -117,6 +128,7 @@ describe('cold palette open', () => {
     key('j');
     await vi.dynamicImportSettled();
     expect(opening.dismiss).toHaveBeenCalledOnce();
+    expect(disconnect).toHaveBeenCalledOnce();
     key('j');
     await vi.dynamicImportSettled();
     expect(mountPalette).toHaveBeenCalledTimes(2);

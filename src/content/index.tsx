@@ -11,6 +11,7 @@ import {
   type ChordModifiers,
 } from '../services/settings';
 import { isBackgroundPush } from '../types/messages';
+import { startTabSession, stopTabSession } from '../services/tabSession';
 
 /**
  * Lightweight content-script bootstrapper.
@@ -62,6 +63,7 @@ function setupLazyPalette(): void {
   };
 
   const closeOpening = (): void => {
+    stopTabSession();
     opening?.dismiss();
     opening = undefined;
     palette = CLOSED_PALETTE;
@@ -94,8 +96,12 @@ function setupLazyPalette(): void {
   const toggle = (scope: PaletteState['scope'], groupId?: number): void => {
     ensureMounted();
     palette = nextPaletteState(palette, scope, groupId, Date.now());
-    if (palette.open) opening ??= showOpeningPalette(closeOpening);
-    else closeOpening();
+    if (!palette.open) {
+      closeOpening();
+      return;
+    }
+    startTabSession();
+    opening ??= showOpeningPalette(closeOpening);
   };
 
   const matchesNavHotkey = (event: KeyboardEvent): boolean => {

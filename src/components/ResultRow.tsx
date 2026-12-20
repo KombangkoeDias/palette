@@ -5,10 +5,12 @@ import { tabGroupCssColor } from '../utils/tabGroupColors';
 import { displayFaviconUrl } from '../utils/favicon';
 import { groupTitleDiffersFromHost } from '../utils/groupDisplay';
 import { Badge } from './Badge';
+import { ROW_HEIGHT } from './resultWindow';
 
 interface ResultRowProps {
   item: PaletteItem;
   index: number;
+  count: number;
   active: boolean;
   onSelect: (index: number) => void;
   onSelectAlt: (index: number) => void;
@@ -18,6 +20,7 @@ interface ResultRowProps {
 function ResultRowComponent({
   item,
   index,
+  count,
   active,
   onSelect,
   onSelectAlt,
@@ -27,9 +30,10 @@ function ResultRowComponent({
   const showGroupName = groupTitleDiffersFromHost(item.groupTitle, item.subtitle);
 
   return (
-    <li role="option" aria-selected={active}>
+    <li role="option" aria-selected={active} aria-posinset={index + 1} aria-setsize={count}>
       <button
         type="button"
+        style={{ height: ROW_HEIGHT }}
         className={active ? 'palette-row is-active' : 'palette-row'}
         tabIndex={-1}
         onClick={(event) => {

@@ -365,6 +365,7 @@ export function App({
       {palette.open ? (
         <Palette
           scope={palette.scope}
+          keymap={settings.keymap}
           filterGroupId={palette.filterGroupId}
           initialQuery={palette.initialQuery}
           onClose={close}

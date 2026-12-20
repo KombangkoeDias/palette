@@ -21,10 +21,6 @@ export function useSearch(
   snapshot: PaletteSnapshot | undefined,
   options: SearchOptions,
 ): PaletteItem[] | undefined {
-  // Keep the loading state until the first real results arrive. Do not build
-  // an index or briefly show "No matching tabs" for a placeholder snapshot.
-  const [items, setItems] = useState<PaletteItem[]>();
-
   const context = useMemo<ProviderContext | undefined>(() => {
     if (!snapshot) return undefined;
     // Hide the palette's own tab — switching to the tab you're already on is a
@@ -48,23 +44,39 @@ export function useSearch(
     return { tabs, mru: snapshot.mru };
   }, [snapshot, options.scope, options.filterGroupId]);
 
-  useEffect(() => {
-    if (!context) return;
-    let active = true;
+  const result = useMemo(() => {
+    if (!context) return undefined;
+    try {
+      const items = searchCommands(query, context);
+      return Array.isArray(items) ? items : items.catch(searchFailed);
+    } catch (error) {
+      return searchFailed(error);
+    }
+  }, [query, context]);
 
-    searchCommands(query, context)
-      .then((result) => {
-        if (active) setItems(result);
-      })
-      .catch((error: unknown) => {
-        console.error('[Palette] search failed', error);
-        if (active) setItems([]);
-      });
+  // Future async providers may finish out of order. Never let Enter act on
+  // an old result while a different query or scope is pending.
+  const [settled, setSettled] = useState<{
+    request: Promise<PaletteItem[]>;
+    items: PaletteItem[];
+  }>();
+  useEffect(() => {
+    if (!result || Array.isArray(result)) return;
+    let active = true;
+    void result.then((items) => {
+      if (active) setSettled({ request: result, items });
+    });
 
     return () => {
       active = false;
     };
-  }, [query, context]);
+  }, [result]);
 
-  return items;
+  if (!result || Array.isArray(result)) return result;
+  return settled?.request === result ? settled.items : undefined;
+}
+
+function searchFailed(error: unknown): PaletteItem[] {
+  console.error('[Palette] search failed', error);
+  return [];
 }

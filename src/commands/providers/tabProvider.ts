@@ -24,8 +24,8 @@ export function createTabProvider(): CommandProvider {
   return {
     id: 'tabs',
     getItems(query: string, context: ProviderContext): PaletteItem[] {
-      const fuse = getFuse(context.tabs);
-      return searchTabs(query, fuse, context.tabs, context.mru).map(({ tab, score }) =>
+      // Opening the recent-tabs view does not need a fuzzy-search index.
+      return searchTabs(query, getFuse, context.tabs, context.mru).map(({ tab, score }) =>
         toItem(tab, score),
       );
     },
