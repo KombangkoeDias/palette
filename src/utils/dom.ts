@@ -8,6 +8,7 @@
  */
 
 import { PALETTE_HOST_ID } from '../content/constants';
+import paletteCss from '../styles/palette.css?inline';
 
 export interface PaletteMount {
   shadowRoot: ShadowRoot;
@@ -17,7 +18,7 @@ export interface PaletteMount {
 
 let mountedHost: HTMLElement | undefined;
 
-export function createShadowMount(css: string): PaletteMount {
+export function createShadowMount(): PaletteMount {
   // Clean up a prior mount, e.g. after a dev hot-reload of the content script.
   document.getElementById(PALETTE_HOST_ID)?.remove();
 
@@ -28,7 +29,7 @@ export function createShadowMount(css: string): PaletteMount {
   const shadowRoot = host.attachShadow({ mode: 'open' });
 
   const style = document.createElement('style');
-  style.textContent = css;
+  style.textContent = paletteCss;
   shadowRoot.appendChild(style);
 
   const container = document.createElement('div');

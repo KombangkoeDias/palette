@@ -62,7 +62,7 @@
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
   pointer-events: auto;
-  animation: pal-fade-in 120ms ease-out;
+  animation: pal-fade-in 80ms ease-out;
 }
 
 .palette-backdrop.is-closing {
@@ -87,7 +87,6 @@
   max-height: min(60vh, 560px);
   display: flex;
   flex-direction: column;
-  animation: pal-panel-in 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 .palette-backdrop.is-closing .palette-panel {
@@ -143,6 +142,11 @@
 
 .palette-search__input::placeholder {
   color: var(--pal-text-faint);
+}
+
+/* Reserve the icon and gap while the React search box is loading. */
+.palette-search__input:only-child {
+  margin-left: 30px;
 }
 
 .palette-divider {
@@ -407,7 +411,8 @@
 
 @keyframes pal-fade-in {
   from {
-    opacity: 0;
+    /* Keep text legible on the first frame, including during UI handoff. */
+    opacity: 0.9;
   }
   to {
     opacity: 1;
@@ -420,17 +425,6 @@
   }
   to {
     opacity: 0;
-  }
-}
-
-@keyframes pal-panel-in {
-  from {
-    opacity: 0;
-    transform: translateY(-8px) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
   }
 }
 

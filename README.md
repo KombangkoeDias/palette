@@ -115,7 +115,7 @@ Cmd/Ctrl+J ──> content-script interceptor / chrome.commands ──> toggle p
 ```
 
 - The **background service worker** is the single owner of Chrome APIs. It serves typed RPC requests (read a snapshot, run an action) and broadcasts a fresh snapshot to open tabs whenever the tab set changes.
-- The **content script** mounts the React UI inside a **Shadow DOM** so the host page's CSS can't interfere. It hosts the **command registry** and renders results.
+- When opening the palette before the UI has loaded, the **content script** immediately focuses a native search field in a **Shadow DOM**. React takes over in the same host with the text already entered and shows a loading state until results arrive. Idle pages don't mount the overlay or load React or Fuse.js.
 - The UI never calls Chrome APIs directly — it dispatches serializable **actions** that the background performs.
 
 ---

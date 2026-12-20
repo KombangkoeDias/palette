@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { MouseEvent, ReactElement } from 'react';
 import type { PaletteItem } from '../commands/types';
 import { useTabs } from '../hooks/useTabs';
@@ -15,6 +15,7 @@ import type { PaletteScope } from '../types/settings';
 interface PaletteProps {
   scope: PaletteScope;
   filterGroupId?: number | undefined;
+  initialQuery?: string | undefined;
   onClose: () => void;
 }
 
@@ -25,8 +26,13 @@ interface PaletteProps {
  * (`useKeyboardNav`) hooks, and dispatches the chosen item's action to the
  * background worker. It owns no Chrome API access directly.
  */
-export function Palette({ scope, filterGroupId, onClose }: PaletteProps): ReactElement {
-  const [query, setQuery] = useState('');
+export function Palette({
+  scope,
+  filterGroupId,
+  initialQuery = '',
+  onClose,
+}: PaletteProps): ReactElement {
+  const [query, setQuery] = useState(initialQuery);
   const snapshot = useTabs();
   const items = useSearch(query, snapshot, { scope, filterGroupId });
   const settings = useSettings();
@@ -46,7 +52,7 @@ export function Palette({ scope, filterGroupId, onClose }: PaletteProps): ReactE
 
   const onSelect = useCallback(
     (index: number) => {
-      const item = items[index];
+      const item = items?.[index];
       if (item) runAction(item.action);
     },
     [items, runAction],
@@ -56,14 +62,14 @@ export function Palette({ scope, filterGroupId, onClose }: PaletteProps): ReactE
   // falling back to the primary action when none is defined.
   const onSelectAlt = useCallback(
     (index: number) => {
-      const item = items[index];
+      const item = items?.[index];
       if (item) runAction(item.altAction ?? item.action);
     },
     [items, runAction],
   );
 
   const { activeIndex, setActiveIndex, handleKeyDown } = useKeyboardNav({
-    itemCount: items.length,
+    itemCount: items?.length ?? 0,
     keymap: settings.keymap,
     onSelect,
     onSelectAlt,
@@ -72,7 +78,9 @@ export function Palette({ scope, filterGroupId, onClose }: PaletteProps): ReactE
   });
 
   const handleKeyDownRef = useRef(handleKeyDown);
-  handleKeyDownRef.current = handleKeyDown;
+  useLayoutEffect(() => {
+    handleKeyDownRef.current = handleKeyDown;
+  }, [handleKeyDown]);
 
   // Window capture runs before the page-shortcut shield on document capture.
   useEffect(() => {
@@ -80,7 +88,9 @@ export function Palette({ scope, filterGroupId, onClose }: PaletteProps): ReactE
       handleKeyDownRef.current(event);
     };
     window.addEventListener('keydown', onKeyDown, { capture: true });
-    return () => window.removeEventListener('keydown', onKeyDown, { capture: true });
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, { capture: true });
+    };
   }, []);
 
   // Autofocus the search box the moment the palette opens.
@@ -98,17 +108,17 @@ export function Palette({ scope, filterGroupId, onClose }: PaletteProps): ReactE
 
   const resolvedGroupId = useMemo(() => {
     if (filterGroupId !== undefined) return filterGroupId;
-    if (snapshot.currentTabId === undefined) return undefined;
+    if (snapshot?.currentTabId === undefined) return undefined;
     return snapshot.tabs.find((tab) => tab.id === snapshot.currentTabId)?.groupId;
-  }, [filterGroupId, snapshot.currentTabId, snapshot.tabs]);
+  }, [filterGroupId, snapshot]);
 
   const groupLabel = useMemo(() => {
     if (scope !== 'group' || resolvedGroupId === undefined) return undefined;
-    const match = snapshot.tabs.find((tab) => tab.groupId === resolvedGroupId);
+    const match = snapshot?.tabs.find((tab) => tab.groupId === resolvedGroupId);
     const title = match?.groupTitle?.trim();
     if (title !== undefined && title !== '') return title;
     return match?.hostname ?? 'current group';
-  }, [scope, resolvedGroupId, snapshot.tabs]);
+  }, [scope, resolvedGroupId, snapshot]);
 
   const placeholder =
     scope === 'group' && groupLabel !== undefined
@@ -131,14 +141,20 @@ export function Palette({ scope, filterGroupId, onClose }: PaletteProps): ReactE
           placeholder={placeholder}
         />
         <hr className="palette-divider" />
-        <ResultList
-          items={items}
-          activeIndex={activeIndex}
-          onSelect={onSelect}
-          onSelectAlt={onSelectAlt}
-          onHover={setActiveIndex}
-        />
-        <Footer count={items.length} keymap={settings.keymap} />
+        {items === undefined ? (
+          <div className="palette-empty">Loading tabs…</div>
+        ) : (
+          <>
+            <ResultList
+              items={items}
+              activeIndex={activeIndex}
+              onSelect={onSelect}
+              onSelectAlt={onSelectAlt}
+              onHover={setActiveIndex}
+            />
+            <Footer count={items.length} keymap={settings.keymap} />
+          </>
+        )}
       </div>
     </div>
   );

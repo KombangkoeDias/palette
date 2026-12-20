@@ -15,8 +15,8 @@ const EMPTY_SNAPSHOT: PaletteSnapshot = { tabs: [], mru: [] };
  * The returned `tabs` array keeps a stable reference until the background sends
  * a new snapshot, which lets the Fuse index be reused across keystrokes.
  */
-export function useTabs(): PaletteSnapshot {
-  const [snapshot, setSnapshot] = useState<PaletteSnapshot>(EMPTY_SNAPSHOT);
+export function useTabs(): PaletteSnapshot | undefined {
+  const [snapshot, setSnapshot] = useState<PaletteSnapshot>();
 
   useEffect(() => {
     let active = true;
@@ -25,11 +25,12 @@ export function useTabs(): PaletteSnapshot {
     });
 
     sendRpc({ type: 'GET_SNAPSHOT' })
-      .then((next) => {
+      .then((next = EMPTY_SNAPSHOT) => {
         if (active) setSnapshot(next);
       })
       .catch((error: unknown) => {
         console.error('[Palette] failed to load tabs', error);
+        if (active) setSnapshot((current) => current ?? EMPTY_SNAPSHOT);
       });
 
     return () => {

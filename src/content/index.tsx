@@ -1,4 +1,6 @@
-import type { BootstrapEvent } from './App';
+import type { HudEvent } from './App';
+import { showOpeningPalette, type OpeningPalette } from './openingPalette';
+import { CLOSED_PALETTE, nextPaletteState, type PaletteState } from './paletteState';
 import { HUD_DISMISS_MESSAGE, HUD_WALK_SESSION_KEY } from '../constants/hudWalk';
 import {
   defaultSettings,
@@ -22,7 +24,9 @@ function setupLazyPalette(): void {
   let settings = defaultSettings();
   let walkModifiers: ChordModifiers | null = null;
   let mountPromise: Promise<void> | null = null;
-  const pendingEvents: BootstrapEvent[] = [];
+  const pendingEvents: HudEvent[] = [];
+  let palette: PaletteState = CLOSED_PALETTE;
+  let opening: OpeningPalette | undefined;
 
   void getSettings()
     .then((loaded) => {
@@ -57,6 +61,12 @@ function setupLazyPalette(): void {
     window.removeEventListener('message', onWindowMessage);
   };
 
+  const closeOpening = (): void => {
+    opening?.dismiss();
+    opening = undefined;
+    palette = CLOSED_PALETTE;
+  };
+
   const ensureMounted = (): void => {
     if (mountPromise !== null) return;
     chrome.storage.session.onChanged.addListener(onSessionChange);
@@ -64,17 +74,28 @@ function setupLazyPalette(): void {
 
     mountPromise = import('./mountPalette')
       .then(({ mountPalette }) => {
-        const queued = pendingEvents.splice(0);
+        // Read at handoff, not at keydown: the native input may have changed
+        // while Chrome was loading the UI. flushSync installs React's listeners
+        // and focuses its input before the next keystroke can arrive.
+        const initialPalette = { ...palette, initialQuery: opening?.input.value };
+        mountPalette({ initialPalette, initialEvents: pendingEvents }, opening?.container);
         detachBootstrapListeners();
-        mountPalette(queued);
       })
       .catch((error: unknown) => {
+        closeOpening();
         mountPromise = null;
         pendingEvents.length = 0;
         chrome.storage.session.onChanged.removeListener(onSessionChange);
         window.removeEventListener('message', onWindowMessage);
         console.error('[Palette] failed to mount UI', error);
       });
+  };
+
+  const toggle = (scope: PaletteState['scope'], groupId?: number): void => {
+    ensureMounted();
+    palette = nextPaletteState(palette, scope, groupId, Date.now());
+    if (palette.open) opening ??= showOpeningPalette(closeOpening);
+    else closeOpening();
   };
 
   const matchesNavHotkey = (event: KeyboardEvent): boolean => {
@@ -87,6 +108,13 @@ function setupLazyPalette(): void {
   };
 
   const onKeyDown = (event: KeyboardEvent): void => {
+    if (opening && matchesHotkey(event, settings.keymap.close)) {
+      event.preventDefault();
+      event.stopPropagation();
+      closeOpening();
+      return;
+    }
+
     if (matchesNavHotkey(event)) {
       if (event.repeat) return;
       event.preventDefault();
@@ -118,33 +146,20 @@ function setupLazyPalette(): void {
     if (matchesHotkey(event, settings.toggleGroupHotkey)) {
       event.preventDefault();
       event.stopPropagation();
-      pendingEvents.push({
-        kind: 'toggle',
-        scope: 'group',
-        resolveCurrentTabGroup: true,
-        at: Date.now(),
-      });
-      ensureMounted();
+      toggle('group');
       return;
     }
 
     if (!matchesHotkey(event, settings.toggleHotkey)) return;
     event.preventDefault();
     event.stopPropagation();
-    pendingEvents.push({ kind: 'toggle', scope: 'all', at: Date.now() });
-    ensureMounted();
+    toggle('all');
   };
 
   const onRuntimeMessage = (message: unknown): void => {
     if (!isBackgroundPush(message)) return;
     if (message.type === 'TOGGLE_PALETTE') {
-      pendingEvents.push({
-        kind: 'toggle',
-        scope: message.scope === 'group' ? 'group' : 'all',
-        groupId: message.groupId,
-        at: Date.now(),
-      });
-      ensureMounted();
+      toggle(message.scope === 'group' ? 'group' : 'all', message.groupId);
     } else if (message.type === 'SHOW_TAB_SWITCHER') {
       pendingEvents.push({
         kind: 'show-switcher',

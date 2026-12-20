@@ -18,12 +18,15 @@ interface SearchOptions {
  */
 export function useSearch(
   query: string,
-  snapshot: PaletteSnapshot,
+  snapshot: PaletteSnapshot | undefined,
   options: SearchOptions,
-): PaletteItem[] {
-  const [items, setItems] = useState<PaletteItem[]>([]);
+): PaletteItem[] | undefined {
+  // Keep the loading state until the first real results arrive. Do not build
+  // an index or briefly show "No matching tabs" for a placeholder snapshot.
+  const [items, setItems] = useState<PaletteItem[]>();
 
-  const context = useMemo<ProviderContext>(() => {
+  const context = useMemo<ProviderContext | undefined>(() => {
+    if (!snapshot) return undefined;
     // Hide the palette's own tab — switching to the tab you're already on is a
     // no-op and just clutters the list.
     let tabs =
@@ -46,6 +49,7 @@ export function useSearch(
   }, [snapshot, options.scope, options.filterGroupId]);
 
   useEffect(() => {
+    if (!context) return;
     let active = true;
 
     searchCommands(query, context)
