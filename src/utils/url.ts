@@ -51,6 +51,22 @@ export function isNewTabUrl(url: string): boolean {
 }
 
 /**
+ * Identity used to detect duplicate tabs: same URL with the query string removed.
+ * Hash fragments stay part of the identity. New-tab and blank pages have none.
+ */
+export function urlIdentityWithoutQuery(url: string): string | undefined {
+  const trimmed = url.trim();
+  if (trimmed === '' || isNewTabUrl(trimmed)) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    parsed.search = '';
+    return parsed.toString();
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * True when a hostname points at the local machine or a private network
  * (loopback, LAN, link-local, or a local mDNS/`.local` name).
  *

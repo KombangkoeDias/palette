@@ -20,6 +20,7 @@ import {
   moveClusterToWindow,
   openFrequentSite,
 } from './groupsService';
+import { getMacHelperStatus, setMacDisplaySlots } from './macHelper';
 
 /**
  * Builds the snapshot the UI renders from (open tabs + MRU order).
@@ -103,6 +104,22 @@ export async function handleRpc(
     case 'CLOSE_CLUSTER':
       await closeCluster(request.cluster, senderTabId);
       return { ok: true };
+
+    case 'GET_MAC_HELPER_STATUS':
+      return getMacHelperStatus();
+
+    case 'SET_MAC_DISPLAY_SLOTS':
+      if (
+        typeof request.displayId !== 'string' ||
+        request.displayId.length === 0 ||
+        (request.slotCount !== 1 &&
+          request.slotCount !== 2 &&
+          request.slotCount !== 3 &&
+          request.slotCount !== 4)
+      ) {
+        return getMacHelperStatus();
+      }
+      return setMacDisplaySlots(request.displayId, request.slotCount);
 
     default:
       return assertNever(request);

@@ -303,6 +303,16 @@ body {
   flex-wrap: wrap;
   gap: 10px;
 }
+.opt__select {
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 13px;
+}
+
 .opt__auto-close input[type='number'],
 .opt__auto-close select,
 .opt__auto-close textarea {

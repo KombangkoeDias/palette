@@ -127,8 +127,21 @@ export async function activateTab(tabId: number, windowId: number): Promise<void
 /**
  * Moves a tab into the target window (appending it at the end), then activates
  * it there. Used to pull a tab from another window into the current one.
+ *
+ * Grouped tabs bring their whole native Chrome group with them. Moving a single
+ * grouped tab would ungroup it; `chrome.tabGroups.move` keeps the group intact.
+ * If the group already lives in the target window, the tab is only activated.
  */
 export async function moveTabToWindow(tabId: number, windowId: number): Promise<void> {
+  const tab = await chrome.tabs.get(tabId);
+  if (tab.groupId !== TAB_GROUP_ID_NONE) {
+    if (tab.windowId !== windowId) {
+      await chrome.tabGroups.move(tab.groupId, { windowId, index: -1 });
+    }
+    await activateTab(tabId, windowId);
+    return;
+  }
+
   await chrome.tabs.move(tabId, { windowId, index: -1 });
   await activateTab(tabId, windowId);
 }

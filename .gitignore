@@ -27,3 +27,6 @@ pnpm-debug.log*
 # TypeScript build info
 *.tsbuildinfo
 .tmp
+
+# Mac helper build output
+mac/build

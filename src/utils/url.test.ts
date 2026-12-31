@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getHostname, isLocalHost, isNewTabUrl } from './url';
+import { getHostname, isLocalHost, isNewTabUrl, urlIdentityWithoutQuery } from './url';
 
 describe('isNewTabUrl', () => {
   it.each([
@@ -25,6 +25,30 @@ describe('isNewTabUrl', () => {
     'file:///Users/test/index.html',
   ])('does not treat %s as a new-tab URL', (url) => {
     expect(isNewTabUrl(url)).toBe(false);
+  });
+});
+
+describe('urlIdentityWithoutQuery', () => {
+  it('treats URLs that differ only by query string as the same page', () => {
+    expect(urlIdentityWithoutQuery('https://example.com/page?x=1')).toBe(
+      urlIdentityWithoutQuery('https://example.com/page?x=2&y=3'),
+    );
+    expect(urlIdentityWithoutQuery('https://example.com/page?x=1')).toBe('https://example.com/page');
+  });
+
+  it('keeps path and hash differences', () => {
+    expect(urlIdentityWithoutQuery('https://example.com/a')).not.toBe(
+      urlIdentityWithoutQuery('https://example.com/b'),
+    );
+    expect(urlIdentityWithoutQuery('https://example.com/page#one')).not.toBe(
+      urlIdentityWithoutQuery('https://example.com/page#two'),
+    );
+  });
+
+  it('ignores new-tab and blank pages', () => {
+    expect(urlIdentityWithoutQuery('about:blank')).toBeUndefined();
+    expect(urlIdentityWithoutQuery('chrome://newtab/')).toBeUndefined();
+    expect(urlIdentityWithoutQuery('not a url')).toBeUndefined();
   });
 });
 

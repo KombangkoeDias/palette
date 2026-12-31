@@ -17,6 +17,8 @@ import { OMNIBOX_KEYWORD } from './src/constants/omnibox';
 export default defineManifest({
   manifest_version: 3,
   name: 'Palette',
+  // Pins the unpacked extension ID so the local Mac helper can allowlist it.
+  key: 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAt/6Hbbd7V91KCzxdaXRaZFUGt2VbQs4cnWoyxByGYZ0JZcSYCjv9/cJQau3FB5K/vRBCP7Hmt7cQZLyo70jRl/5vaar6pSl4AFuwBHVT6Uai6PVa39Q5o3V972MfmgFkJAdUR+MV5d6oxRxywZqyxqmE10IVamGAu17DsJlDWOGqUM4oemrv5MXoY8TXNYh6G0Lt+h4zXu2reZ75BrLo7lBwpTr/A44vs5J5t27ZD3w7sIf+qKRROQuYCCaDNLBSy8vzVCbrHg6U4XY4LquKDbO97rSgXi5lMzF9UAJ9fIp4lpfdw0Koj+7YFdLyvWGVjiPz8i3W2S+oss87JJ/UawIDAQAB',
   version: pkg.version,
   description: pkg.description,
   icons: {
@@ -25,7 +27,7 @@ export default defineManifest({
     48: 'public/icons/48.png',
     128: 'public/icons/128.png',
   },
-  permissions: ['tabs', 'tabGroups', 'storage', 'alarms'],
+  permissions: ['tabs', 'tabGroups', 'storage', 'alarms', 'nativeMessaging', 'system.display'],
   background: {
     service_worker: 'src/background/index.ts',
     type: 'module',

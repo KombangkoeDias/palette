@@ -52,8 +52,9 @@ export function Palette({ scope, filterGroupId, onClose }: PaletteProps): ReactE
     [items, runAction],
   );
 
-  // Shift+Enter / Shift+click: run the item's secondary action (move tab here),
-  // falling back to the primary action when none is defined.
+  // Shift+Enter / Shift+click: run the item's secondary action (move tab here,
+  // bringing its whole group when grouped), falling back to the primary action
+  // when none is defined.
   const onSelectAlt = useCallback(
     (index: number) => {
       const item = items[index];

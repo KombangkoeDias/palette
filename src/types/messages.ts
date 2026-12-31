@@ -1,6 +1,7 @@
 import type { PaletteAction } from '../commands/types';
 import type { ChordModifiers } from '../services/settings';
 import type { FrequentSite, TabClusterRef, TabGroupsSnapshot } from './groups';
+import type { MacHelperStatus } from './mac';
 import type { PaletteTab } from './tab';
 
 /**
@@ -36,7 +37,9 @@ export type RpcRequest =
   | { type: 'OPEN_FREQUENT_SITE'; site: FrequentSite }
   | { type: 'REMOVE_FREQUENT_SITE'; domain: string }
   | { type: 'CLOSE_TAB'; tabId: number }
-  | { type: 'CLOSE_CLUSTER'; cluster: TabClusterRef };
+  | { type: 'CLOSE_CLUSTER'; cluster: TabClusterRef }
+  | { type: 'GET_MAC_HELPER_STATUS' }
+  | { type: 'SET_MAC_DISPLAY_SLOTS'; displayId: string; slotCount: 1 | 2 | 3 | 4 };
 
 /** Maps each request `type` to its response payload. */
 export interface RpcResponseMap {
@@ -51,6 +54,8 @@ export interface RpcResponseMap {
   REMOVE_FREQUENT_SITE: { ok: true };
   CLOSE_TAB: { ok: true };
   CLOSE_CLUSTER: { ok: true };
+  GET_MAC_HELPER_STATUS: MacHelperStatus;
+  SET_MAC_DISPLAY_SLOTS: MacHelperStatus;
 }
 
 export type RpcResponseFor<T extends RpcRequest['type']> = RpcResponseMap[T];
@@ -80,5 +85,6 @@ export function isRpcRequest(value: unknown): value is RpcRequest {
     || type === 'COMMIT_HUD_WALK'
     || type === 'GET_TAB_GROUPS' || type === 'MOVE_CLUSTER_HERE' || type === 'FOCUS_CLUSTER'
     || type === 'OPEN_FREQUENT_SITE' || type === 'REMOVE_FREQUENT_SITE'
-    || type === 'CLOSE_TAB' || type === 'CLOSE_CLUSTER';
+    || type === 'CLOSE_TAB' || type === 'CLOSE_CLUSTER' || type === 'GET_MAC_HELPER_STATUS'
+    || type === 'SET_MAC_DISPLAY_SLOTS';
 }

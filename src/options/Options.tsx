@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactElement } from 'react';
 import type { AutoCloseSettings, Hotkey, PaletteKeyAction, Settings } from '../types/settings';
+import { parseMacSlotCount, type MacHelperStatus } from '../types/mac';
+import { sendRpc } from '../services/messaging';
 import {
   defaultSettings,
   getSettings,
@@ -25,6 +27,12 @@ const PALETTE_ACTIONS: { id: PaletteKeyAction; label: string }[] = [
 export function Options(): ReactElement {
   const [settings, setSettings] = useState<Settings>(defaultSettings);
   const [status, setStatus] = useState<Status>('idle');
+  const [macStatus, setMacStatus] = useState<MacHelperStatus>({
+    connected: false,
+    trusted: false,
+    slots: [],
+    displays: [],
+  });
 
   useEffect(() => {
     getSettings()
@@ -32,6 +40,21 @@ export function Options(): ReactElement {
       .catch((error: unknown) => {
         console.error('[Palette] failed to load settings', error);
       });
+  }, []);
+
+  useEffect(() => {
+    const refresh = (): void => {
+      void sendRpc({ type: 'GET_MAC_HELPER_STATUS' })
+        .then(setMacStatus)
+        .catch((error: unknown) => {
+          console.error('[Palette] failed to read Mac helper status', error);
+        });
+    };
+    refresh();
+    const timer = setInterval(refresh, 2000);
+    return () => {
+      clearInterval(timer);
+    };
   }, []);
 
   const updateToggle = useCallback((toggleHotkey: Hotkey) => {
@@ -136,6 +159,73 @@ export function Options(): ReactElement {
       <section className="opt__card">
         <div className="opt__row">
           <div>
+            <h2 className="opt__heading">Mac window slots</h2>
+            <p className="opt__help">
+              Cmd+number moves the focused window into a slot on each desktop. In Chrome or Brave,
+              Ctrl+number moves only the current tab group into that slot, and replaces the
+              browser&apos;s tab-number shortcut while Palette Mac is running. Choose 1 slot for the
+              full display, 2 for left and right, 3 for left, middle, and right, or 4 for the four
+              corners. Chrome and Brave each keep at most one window per slot and merge with the same
+              browser if needed.
+            </p>
+          </div>
+          <span className="opt__toggle-label">
+            {macStatus.connected ? (macStatus.trusted ? 'Ready' : 'Needs Accessibility') : 'Not connected'}
+          </span>
+        </div>
+        {macStatus.displays.length > 0 ? (
+          <ul className="opt__list">
+            {macStatus.displays.map((display) => (
+              <li className="opt__list-row" key={display.id}>
+                <span className="opt__list-label">{display.name}</span>
+                <select
+                  className="opt__select"
+                  aria-label={`${display.name} slots`}
+                  value={display.slotCount}
+                  onChange={(event) => {
+                    const slotCount = parseMacSlotCount(Number(event.target.value));
+                    void sendRpc({
+                      type: 'SET_MAC_DISPLAY_SLOTS',
+                      displayId: display.id,
+                      slotCount,
+                    })
+                      .then(setMacStatus)
+                      .catch((error: unknown) => {
+                        console.error('[Palette] failed to save display slots', error);
+                      });
+                  }}
+                >
+                  <option value={1}>1 slot</option>
+                  <option value={2}>2 slots</option>
+                  <option value={3}>3 slots</option>
+                  <option value={4}>4 slots</option>
+                </select>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {macStatus.slots.length > 0 ? (
+          <ul className="opt__list">
+            {macStatus.slots.map((slot) => (
+              <li className="opt__list-row" key={slot.number}>
+                <span className="opt__list-label">{slot.label}</span>
+                <span className="opt__chord">
+                  Cmd+{slot.number} · Ctrl+{slot.number}
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="opt__help" style={{ marginTop: 16 }}>
+            From the Palette repo, run <code>npm run install:mac</code>, allow Accessibility for
+            Palette Mac, then reload this extension.
+          </p>
+        )}
+      </section>
+
+      <section className="opt__card">
+        <div className="opt__row">
+          <div>
             <h2 className="opt__heading">Open palette (in-page)</h2>
             <p className="opt__help">
               Opens the palette on web pages. Needs a modifier (Ctrl, Alt, or Cmd) so it can&apos;t
@@ -218,6 +308,19 @@ export function Options(): ReactElement {
             />
           </li>
         </ul>
+      </section>
+
+      <section className="opt__card">
+        <div className="opt__row">
+          <div>
+            <h2 className="opt__heading">Reuse open tabs</h2>
+            <p className="opt__help">
+              Opening a new tab for a URL that is already open focuses the existing tab instead.
+              Query parameters are ignored, so <code>?a=1</code> and <code>?a=2</code> count as the
+              same page.
+            </p>
+          </div>
+        </div>
       </section>
 
       <section className="opt__card">

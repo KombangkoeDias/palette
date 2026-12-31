@@ -29,8 +29,9 @@ export interface ActivateTabAction {
 
 /**
  * Moves a tab into the user's current window (the window the palette was opened
- * in) and activates it there. The target window is resolved by the background
- * from the message sender, so no window id is needed here.
+ * in) and activates it there. Grouped tabs bring their whole group. The target
+ * window is resolved by the background from the message sender, so no window id
+ * is needed here.
  */
 export interface MoveTabToCurrentWindowAction {
   type: 'MOVE_TAB_TO_CURRENT_WINDOW';

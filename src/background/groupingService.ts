@@ -207,6 +207,27 @@ export async function handleTabNavigation(tabId: number): Promise<void> {
   }
 }
 
+/** Re-applies domain grouping to every groupable tab in `windowId`. */
+export async function regroupWindowByDomain(windowId: number): Promise<void> {
+  const settings = await getSettings();
+  if (!settings.groupByDomain) return;
+
+  const tabs = await chrome.tabs.query({ windowId });
+  const byDomain = new Map<string, chrome.tabs.Tab[]>();
+  for (const tab of tabs) {
+    if (!isGroupableTab(tab) || tab.id === undefined) continue;
+    const domain = tabDomain(tab);
+    if (domain === '') continue;
+    const bucket = byDomain.get(domain) ?? [];
+    bucket.push(tab);
+    byDomain.set(domain, bucket);
+  }
+
+  for (const [domain, domainTabs] of byDomain) {
+    await ensureDomainGroup(domain, domainTabs, windowId);
+  }
+}
+
 /** Coalesces singleton-group cleanup across bursts of tab removals/detaches. */
 export function scheduleSingletonGroupCleanup(): void {
   if (cleanupTimer !== undefined) clearTimeout(cleanupTimer);

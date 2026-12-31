@@ -6,13 +6,16 @@ import {
   handleTabActivatedMru,
   handleTabUrlUpdatedMru,
   handleTabCompleteMru,
+  handleFocusedWindowMru,
   clearPendingActivationMru,
 } from './mruRecording';
 import { sendToTab } from './pushMessaging';
 import { performTabNavigation } from './tabNavigation';
 import { registerOmnibox } from './omniboxService';
 import { registerNewTabDeduper } from './newTabService';
+import { registerDuplicateUrlGuard } from './duplicateUrlService';
 import { registerSnapshotPortListener, scheduleSnapshotBroadcast } from './snapshotBroadcast';
+import { registerMacHelper } from './macHelper';
 
 /**
  * Palette background service worker.
@@ -36,6 +39,8 @@ registerSnapshotPortListener();
 registerAutoClose();
 registerOmnibox();
 registerNewTabDeduper();
+registerDuplicateUrlGuard();
+registerMacHelper();
 
 // --- RPC: UI -> background -------------------------------------------------
 
@@ -92,6 +97,9 @@ chrome.tabs.onActivated.addListener((activeInfo) => {
     })
     .catch(() => undefined);
 });
+chrome.windows.onFocusChanged.addListener((windowId) => {
+  void handleFocusedWindowMru(windowId);
+});
 chrome.tabs.onRemoved.addListener((tabId) => {
   clearPendingActivationMru(tabId);
   scheduleSnapshotBroadcast();
@@ -107,10 +115,10 @@ chrome.tabGroups.onUpdated.addListener(scheduleSnapshotBroadcast);
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   if (changeInfo.url !== undefined) {
     void handleTabNavigation(tabId);
-    handleTabUrlUpdatedMru(tabId, changeInfo.url);
+    void handleTabUrlUpdatedMru(tabId, changeInfo.url);
   }
   if (changeInfo.status === 'complete') {
-    handleTabCompleteMru(tabId, tab.url ?? tab.pendingUrl ?? '');
+    void handleTabCompleteMru(tabId, tab.url ?? tab.pendingUrl ?? '');
   }
 
   // Only rebroadcast on fields the palette actually displays.

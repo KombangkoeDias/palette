@@ -32,12 +32,36 @@ export function markGenuineActiveTab(tabId: number): void {
   genuineActiveTabId = tabId;
 }
 
-/** Records MRU for manual activations; skips fly-by HUD steps. */
+/** True when `tabId` is the active tab of the focused window. */
+export async function isFocusedTab(tabId: number): Promise<boolean> {
+  try {
+    const [focused] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    return focused?.id === tabId;
+  } catch {
+    return false;
+  }
+}
+
+/** Records MRU for the focused window's active tab, e.g. after a window switch. */
+export async function handleFocusedWindowMru(windowId: number): Promise<void> {
+  if (windowId === chrome.windows.WINDOW_ID_NONE) return;
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, windowId });
+    if (tab?.id === undefined) return;
+    await handleTabActivatedMru(tab.id, tab.url ?? tab.pendingUrl ?? '');
+  } catch {
+    // Window closed mid-switch — ignore.
+  }
+}
+
+/** Records MRU for manual activations; skips fly-by HUD steps and unfocused tabs. */
 export async function handleTabActivatedMru(tabId: number, url: string): Promise<void> {
   if (isHudActivation(tabId)) {
     pendingActivations.delete(tabId);
     return;
   }
+
+  if (!(await isFocusedTab(tabId))) return;
 
   const dismissTargets = new Set<number>();
   const visibleHudTabId = getHudVisibleTabId();
@@ -68,14 +92,15 @@ export async function handleTabActivatedMru(tabId: number, url: string): Promise
 
 /**
  * Records MRU when a focused tab's URL becomes known or changes (SPA redirects).
- * Background tabs that were briefly focused still use the deferred-after-head path.
+ * Reloads and URL changes on unfocused tabs are ignored.
  */
-export function handleTabUrlUpdatedMru(tabId: number, url: string): void {
+export async function handleTabUrlUpdatedMru(tabId: number, url: string): Promise<void> {
+  const focused = await isFocusedTab(tabId);
   const action = classifyUrlChange({
     trackable: isTrackableUrl(url),
     hudActivation: isHudActivation(tabId),
     hasPendingActivation: pendingActivations.has(tabId),
-    isGenuineActiveTab: tabId === genuineActiveTabId,
+    isGenuineActiveTab: focused && tabId === genuineActiveTabId,
   });
 
   if (action === 'ignore') return;
@@ -103,12 +128,13 @@ export function handleTabUrlUpdatedMru(tabId: number, url: string): void {
 }
 
 /** Safety net: load complete often lands after the last SPA URL rewrite. */
-export function handleTabCompleteMru(tabId: number, url: string): void {
+export async function handleTabCompleteMru(tabId: number, url: string): Promise<void> {
   if (!isTrackableUrl(url)) return;
   if (isHudActivation(tabId)) {
     updatePendingHudUrl(tabId, url);
     return;
   }
+  if (!(await isFocusedTab(tabId))) return;
   if (tabId === genuineActiveTabId) {
     void recordGenuineVisit(url);
   }
