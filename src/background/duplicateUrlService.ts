@@ -7,10 +7,13 @@ const lastIdentity = new Map<number, string>();
 const inFlight = new Set<number>();
 const recheck = new Set<number>();
 let seeded: Promise<void> | undefined;
+/** Serializes duplicate checks so two tabs cannot close each other. */
+let checks: Promise<void> = Promise.resolve();
 
 /**
  * If a tab opens or navigates to a URL that is already open (ignoring query
- * params), focus the existing tab. Query-only changes on the same tab stay put.
+ * params), keep that tab and close the earlier matching tabs. Query-only
+ * changes on the same tab stay put.
  */
 export function registerDuplicateUrlGuard(): void {
   seeded = seedIdentities();
@@ -19,12 +22,12 @@ export function registerDuplicateUrlGuard(): void {
     if (tab.id === undefined) return;
     // A new tab must be checked even if startup seeding already saw its URL.
     lastIdentity.delete(tab.id);
-    void maybeReuseExistingUrl(tab.id, true);
+    scheduleReuseCheck(tab.id, true);
   });
 
   chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
     if (changeInfo.url === undefined && changeInfo.status === undefined) return;
-    void maybeReuseExistingUrl(tabId);
+    scheduleReuseCheck(tabId);
   });
 
   chrome.tabs.onRemoved.addListener((tabId) => {
@@ -32,6 +35,13 @@ export function registerDuplicateUrlGuard(): void {
     inFlight.delete(tabId);
     recheck.delete(tabId);
   });
+}
+
+function scheduleReuseCheck(tabId: number, force = false): void {
+  checks = checks.then(
+    () => maybeReuseExistingUrl(tabId, force),
+    () => maybeReuseExistingUrl(tabId, force),
+  );
 }
 
 async function seedIdentities(): Promise<void> {
@@ -73,40 +83,37 @@ async function maybeReuseExistingUrl(tabId: number, force = false): Promise<void
 
     if (await isDuplicateUrlWhitelisted(identity)) return;
 
-    const existing = await findExistingTab(tab, identity);
-    if (existing?.id === undefined) return;
+    const existing = await findExistingTabs(tab, identity);
+    if (existing.length === 0) return;
 
-    // Keep the older tab when two duplicates appear at once.
-    if (existing.id > tabId) return;
-
-    await activateTab(existing.id, existing.windowId);
-    try {
-      await chrome.tabs.remove(tabId);
-    } catch {
-      // Already closed — ignore.
+    // Keep the tab that just opened or navigated, even if it has a lower id.
+    await activateTab(tabId, tab.windowId);
+    for (const match of existing) {
+      if (match.id === undefined) continue;
+      try {
+        await chrome.tabs.remove(match.id);
+      } catch {
+        // Already closed — ignore.
+      }
     }
   } catch {
     // Tab closed mid-check — ignore.
   } finally {
     inFlight.delete(tabId);
-    if (recheck.delete(tabId)) void maybeReuseExistingUrl(tabId, force);
+    if (recheck.delete(tabId)) scheduleReuseCheck(tabId, force);
   }
 }
 
-async function findExistingTab(
+async function findExistingTabs(
   tab: chrome.tabs.Tab,
   identity: string,
-): Promise<chrome.tabs.Tab | undefined> {
+): Promise<chrome.tabs.Tab[]> {
   const tabs = await chrome.tabs.query({});
-  const matches = tabs.filter((candidate) => {
+  return tabs.filter((candidate) => {
     if (candidate.id === undefined || candidate.id === tab.id) return false;
     if (candidate.incognito !== tab.incognito) return false;
     return urlIdentityWithoutQuery(tabUrl(candidate)) === identity;
   });
-  if (matches.length === 0) return undefined;
-  return matches.reduce((best, candidate) =>
-    (candidate.lastAccessed ?? 0) > (best.lastAccessed ?? 0) ? candidate : best,
-  );
 }
 
 function tabUrl(tab: chrome.tabs.Tab): string {

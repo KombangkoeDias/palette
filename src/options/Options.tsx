@@ -216,12 +216,16 @@ export function Options(): ReactElement {
               Ctrl+number moves only the current tab group into that slot, and replaces the
               browser&apos;s tab-number shortcut while Palette Mac is running. Choose 1 slot for the
               full display, 2 for left and right, 3 for left, middle, and right, or 4 for the four
-              corners. Chrome and Brave each keep at most one window per slot and merge with the same
-              browser if needed.
+              corners. Chrome and Brave each keep at most one window per slot and merge with the
+              same browser if needed.
             </p>
           </div>
           <span className="opt__toggle-label">
-            {macStatus.connected ? (macStatus.trusted ? 'Ready' : 'Needs Accessibility') : 'Not connected'}
+            {macStatus.connected
+              ? macStatus.trusted
+                ? 'Ready'
+                : 'Needs Accessibility'
+              : 'Not connected'}
           </span>
         </div>
         {macStatus.displays.length > 0 ? (
@@ -366,12 +370,12 @@ export function Options(): ReactElement {
           <div>
             <h2 className="opt__heading">Reuse open tabs</h2>
             <p className="opt__help">
-              Opening or searching for a URL that is already open focuses the existing tab instead.
-              Query parameters are ignored, so <code>/search?q=one</code> and <code>/search?q=two</code>{' '}
-              count as the same page. A different path, such as <code>/search</code> versus the
-              homepage, stays separate. Press <code>Cmd+O</code> (<code>Ctrl+O</code> on
-              Windows/Linux) to allow more than one tab of the current page. That URL is saved here
-              automatically.
+              Opening or searching for a URL that is already open keeps the new tab and closes the
+              earlier one. Query parameters are ignored, so <code>/search?q=one</code> and{' '}
+              <code>/search?q=two</code> count as the same page. A different path, such as{' '}
+              <code>/search</code> versus the homepage, stays separate. Press <code>Cmd+O</code> (
+              <code>Ctrl+O</code> on Windows/Linux) to allow more than one tab of the current page.
+              That URL is saved here automatically.
             </p>
           </div>
         </div>

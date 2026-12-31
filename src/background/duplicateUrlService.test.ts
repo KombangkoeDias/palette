@@ -70,7 +70,7 @@ describe('registerDuplicateUrlGuard', () => {
     });
   }
 
-  it('focuses the existing tab and closes the new one when the URL matches without query', async () => {
+  it('keeps the new tab and closes the old one when the URL matches without query', async () => {
     tabsGet.mockResolvedValue({
       id: 20,
       windowId: 2,
@@ -96,11 +96,12 @@ describe('registerDuplicateUrlGuard', () => {
 
     await createTab({ id: 20, windowId: 2, incognito: false });
     await vi.waitFor(() => {
-      expect(tabsRemove).toHaveBeenCalledWith(20);
+      expect(tabsRemove).toHaveBeenCalledWith(10);
     });
 
-    expect(tabsUpdate).toHaveBeenCalledWith(10, { active: true });
-    expect(windowsUpdate).toHaveBeenCalledWith(1, { focused: true });
+    expect(tabsRemove).not.toHaveBeenCalledWith(20);
+    expect(tabsUpdate).toHaveBeenCalledWith(20, { active: true });
+    expect(windowsUpdate).toHaveBeenCalledWith(2, { focused: true });
   });
 
   it('leaves a new tab alone when the path is different', async () => {
@@ -236,9 +237,76 @@ describe('registerDuplicateUrlGuard', () => {
     onUpdatedListener(20, { url: 'https://www.google.com/search?q=test%27' });
 
     await vi.waitFor(() => {
+      expect(tabsRemove).toHaveBeenCalledWith(10);
+    });
+    expect(tabsRemove).not.toHaveBeenCalledWith(20);
+    expect(tabsUpdate).toHaveBeenCalledWith(20, { active: true });
+  });
+
+  it('keeps a later navigation even when that tab has a lower id', async () => {
+    tabsQuery.mockResolvedValue([
+      {
+        id: 5,
+        windowId: 1,
+        incognito: false,
+        url: 'https://www.google.com/',
+        lastAccessed: 9,
+      },
+      {
+        id: 20,
+        windowId: 2,
+        incognito: false,
+        url: 'https://www.google.com/search?q=test',
+        lastAccessed: 5,
+      },
+    ]);
+    tabsGet.mockResolvedValue({
+      id: 5,
+      windowId: 1,
+      incognito: false,
+      url: 'https://www.google.com/',
+    });
+
+    const { registerDuplicateUrlGuard } = await import('./duplicateUrlService');
+    registerDuplicateUrlGuard();
+    await vi.waitFor(() => {
+      expect(tabsQuery).toHaveBeenCalled();
+    });
+
+    tabsGet.mockResolvedValue({
+      id: 5,
+      windowId: 1,
+      incognito: false,
+      url: 'https://www.google.com/search?q=test%27',
+    });
+    tabsQuery.mockResolvedValue([
+      {
+        id: 5,
+        windowId: 1,
+        incognito: false,
+        url: 'https://www.google.com/search?q=test%27',
+        lastAccessed: 9,
+      },
+      {
+        id: 20,
+        windowId: 2,
+        incognito: false,
+        url: 'https://www.google.com/search?q=test',
+        lastAccessed: 5,
+      },
+    ]);
+
+    const onUpdatedListener = onUpdated.addListener.mock.calls[0]?.[0] as (
+      tabId: number,
+      changeInfo: { url?: string },
+    ) => void;
+    onUpdatedListener(5, { url: 'https://www.google.com/search?q=test%27' });
+
+    await vi.waitFor(() => {
       expect(tabsRemove).toHaveBeenCalledWith(20);
     });
-    expect(tabsUpdate).toHaveBeenCalledWith(10, { active: true });
+    expect(tabsRemove).not.toHaveBeenCalledWith(5);
+    expect(tabsUpdate).toHaveBeenCalledWith(5, { active: true });
   });
 });
 
