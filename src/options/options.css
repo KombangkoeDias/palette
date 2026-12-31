@@ -330,3 +330,20 @@ body {
   width: 100%;
   resize: vertical;
 }
+
+.opt__whitelist-label {
+  display: block;
+  margin: 16px 0 8px;
+  font-size: 13px;
+}
+.opt__whitelist {
+  width: 100%;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px;
+  font: inherit;
+  font-size: 13px;
+  resize: vertical;
+}

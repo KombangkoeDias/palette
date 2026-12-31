@@ -5,8 +5,12 @@ import { parseMacSlotCount, type MacHelperStatus } from '../types/mac';
 import { sendRpc } from '../services/messaging';
 import {
   defaultSettings,
+  defaultWhitelistHotkey,
   getSettings,
   isValidHotkey,
+  matchesHotkey,
+  onSettingsChanged,
+  parseDuplicateUrlWhitelistText,
   setSettings as saveSettings,
 } from '../services/settings';
 import { HotkeyRecorder } from './HotkeyRecorder';
@@ -26,6 +30,8 @@ const PALETTE_ACTIONS: { id: PaletteKeyAction; label: string }[] = [
 
 export function Options(): ReactElement {
   const [settings, setSettings] = useState<Settings>(defaultSettings);
+  const [whitelistText, setWhitelistText] = useState('');
+  const [whitelistFocused, setWhitelistFocused] = useState(false);
   const [status, setStatus] = useState<Status>('idle');
   const [macStatus, setMacStatus] = useState<MacHelperStatus>({
     connected: false,
@@ -36,9 +42,50 @@ export function Options(): ReactElement {
 
   useEffect(() => {
     getSettings()
-      .then(setSettings)
+      .then((loaded) => {
+        setSettings(loaded);
+        setWhitelistText(loaded.duplicateUrlWhitelist.join('\n'));
+      })
       .catch((error: unknown) => {
         console.error('[Palette] failed to load settings', error);
+      });
+  }, []);
+
+  useEffect(() => {
+    return onSettingsChanged((next) => {
+      setSettings((prev) => ({ ...prev, duplicateUrlWhitelist: next.duplicateUrlWhitelist }));
+      if (!whitelistFocused) {
+        setWhitelistText(next.duplicateUrlWhitelist.join('\n'));
+      }
+    });
+  }, [whitelistFocused]);
+
+  useEffect(() => {
+    const whitelistHotkey = defaultWhitelistHotkey();
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (!matchesHotkey(event, whitelistHotkey) || event.repeat) return;
+      event.preventDefault();
+      event.stopPropagation();
+      void sendRpc({ type: 'WHITELIST_CURRENT_TAB_URL' }).catch((error: unknown) => {
+        console.error('[Palette] failed to whitelist current tab URL', error);
+      });
+    };
+    window.addEventListener('keydown', onKeyDown, { capture: true });
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, { capture: true });
+    };
+  }, []);
+
+  const persistWhitelist = useCallback((text: string) => {
+    const duplicateUrlWhitelist = parseDuplicateUrlWhitelistText(text);
+    setWhitelistText(duplicateUrlWhitelist.join('\n'));
+    void getSettings()
+      .then((current) => saveSettings({ ...current, duplicateUrlWhitelist }))
+      .then(() => {
+        setSettings((prev) => ({ ...prev, duplicateUrlWhitelist }));
+      })
+      .catch((error: unknown) => {
+        console.error('[Palette] failed to save URL whitelist', error);
       });
   }, []);
 
@@ -111,18 +158,22 @@ export function Options(): ReactElement {
       setStatus('invalid');
       return;
     }
-    saveSettings(settings)
+    const duplicateUrlWhitelist = parseDuplicateUrlWhitelistText(whitelistText);
+    saveSettings({ ...settings, duplicateUrlWhitelist })
       .then(() => {
+        setSettings((prev) => ({ ...prev, duplicateUrlWhitelist }));
+        setWhitelistText(duplicateUrlWhitelist.join('\n'));
         setStatus('saved');
       })
       .catch((error: unknown) => {
         console.error('[Palette] failed to save settings', error);
       });
-  }, [settings]);
+  }, [settings, whitelistText]);
 
   const reset = useCallback(() => {
     const next = defaultSettings();
     setSettings(next);
+    setWhitelistText('');
     setStatus('idle');
     saveSettings(next)
       .then(() => {
@@ -317,10 +368,31 @@ export function Options(): ReactElement {
             <p className="opt__help">
               Opening a new tab for a URL that is already open focuses the existing tab instead.
               Query parameters are ignored, so <code>?a=1</code> and <code>?a=2</code> count as the
-              same page.
+              same page. Press <code>Cmd+O</code> (<code>Ctrl+O</code> on Windows/Linux) to allow
+              more than one tab of the current page. That URL is saved here automatically.
             </p>
           </div>
         </div>
+        <label className="opt__whitelist-label" htmlFor="duplicate-url-whitelist">
+          Allow multiple tabs for these URLs (one per line)
+        </label>
+        <textarea
+          id="duplicate-url-whitelist"
+          className="opt__whitelist"
+          rows={4}
+          placeholder="https://example.com/page"
+          value={whitelistText}
+          onFocus={() => {
+            setWhitelistFocused(true);
+          }}
+          onChange={(event) => {
+            setWhitelistText(event.target.value);
+          }}
+          onBlur={(event) => {
+            setWhitelistFocused(false);
+            persistWhitelist(event.target.value);
+          }}
+        />
       </section>
 
       <section className="opt__card">

@@ -2,6 +2,7 @@ import type { BootstrapEvent } from './App';
 import { HUD_DISMISS_MESSAGE, HUD_WALK_SESSION_KEY } from '../constants/hudWalk';
 import {
   defaultSettings,
+  defaultWhitelistHotkey,
   getSettings,
   matchesHotkey,
   modifiersFromEvent,
@@ -9,6 +10,7 @@ import {
   type ChordModifiers,
 } from '../services/settings';
 import { isBackgroundPush } from '../types/messages';
+import { sendRpc } from '../services/messaging';
 
 /**
  * Lightweight content-script bootstrapper.
@@ -86,7 +88,17 @@ function setupLazyPalette(): void {
     );
   };
 
+  const whitelistHotkey = defaultWhitelistHotkey();
+
   const onKeyDown = (event: KeyboardEvent): void => {
+    if (matchesHotkey(event, whitelistHotkey)) {
+      if (event.repeat) return;
+      event.preventDefault();
+      event.stopPropagation();
+      void sendRpc({ type: 'WHITELIST_CURRENT_TAB_URL' });
+      return;
+    }
+
     if (matchesNavHotkey(event)) {
       if (event.repeat) return;
       event.preventDefault();

@@ -9,6 +9,8 @@ describe('registerDuplicateUrlGuard', () => {
   const onCreated = { addListener: vi.fn() };
   const onUpdated = { addListener: vi.fn() };
   const onRemoved = { addListener: vi.fn() };
+  const storageGet = vi.fn();
+  const storageSet = vi.fn();
 
   beforeEach(() => {
     vi.resetModules();
@@ -20,10 +22,14 @@ describe('registerDuplicateUrlGuard', () => {
     onCreated.addListener.mockReset();
     onUpdated.addListener.mockReset();
     onRemoved.addListener.mockReset();
+    storageGet.mockReset();
+    storageSet.mockReset();
 
     tabsUpdate.mockResolvedValue({});
     tabsRemove.mockResolvedValue(undefined);
     windowsUpdate.mockResolvedValue({});
+    storageGet.mockResolvedValue({});
+    storageSet.mockResolvedValue(undefined);
 
     vi.stubGlobal('chrome', {
       tabs: {
@@ -38,6 +44,16 @@ describe('registerDuplicateUrlGuard', () => {
       },
       windows: {
         update: windowsUpdate,
+      },
+      storage: {
+        sync: {
+          get: storageGet,
+          set: storageSet,
+        },
+        onChanged: {
+          addListener: vi.fn(),
+          removeListener: vi.fn(),
+        },
       },
     });
   });
@@ -121,5 +137,92 @@ describe('registerDuplicateUrlGuard', () => {
 
     expect(tabsQuery).not.toHaveBeenCalled();
     expect(tabsRemove).not.toHaveBeenCalled();
+  });
+
+  it('leaves a new tab alone when the URL is on the whitelist', async () => {
+    storageGet.mockResolvedValue({
+      'palette:settings': {
+        duplicateUrlWhitelist: ['https://example.com/page'],
+      },
+    });
+    tabsGet.mockResolvedValue({
+      id: 20,
+      windowId: 1,
+      incognito: false,
+      url: 'https://example.com/page?utm=2',
+    });
+    tabsQuery.mockResolvedValue([
+      {
+        id: 10,
+        windowId: 1,
+        incognito: false,
+        url: 'https://example.com/page?utm=1',
+        lastAccessed: 5,
+      },
+      {
+        id: 20,
+        windowId: 1,
+        incognito: false,
+        url: 'https://example.com/page?utm=2',
+        lastAccessed: 9,
+      },
+    ]);
+
+    await createTab({ id: 20, windowId: 1, incognito: false });
+    await vi.waitFor(() => {
+      expect(storageGet).toHaveBeenCalled();
+    });
+
+    expect(tabsRemove).not.toHaveBeenCalled();
+    expect(tabsUpdate).not.toHaveBeenCalled();
+  });
+});
+
+describe('whitelistFocusedTabUrl', () => {
+  const tabsQuery = vi.fn();
+  const storageGet = vi.fn();
+  const storageSet = vi.fn();
+
+  beforeEach(() => {
+    vi.resetModules();
+    tabsQuery.mockReset();
+    storageGet.mockReset();
+    storageSet.mockReset();
+    storageGet.mockResolvedValue({});
+    storageSet.mockResolvedValue(undefined);
+
+    vi.stubGlobal('chrome', {
+      tabs: {
+        query: tabsQuery,
+      },
+      storage: {
+        sync: {
+          get: storageGet,
+          set: storageSet,
+        },
+        onChanged: {
+          addListener: vi.fn(),
+          removeListener: vi.fn(),
+        },
+      },
+    });
+  });
+
+  it('saves the focused tab URL identity into settings', async () => {
+    tabsQuery.mockResolvedValue([
+      { id: 10, url: 'https://example.com/page?utm=1', pendingUrl: undefined },
+    ]);
+
+    const { whitelistFocusedTabUrl } = await import('./duplicateUrlService');
+    await expect(whitelistFocusedTabUrl()).resolves.toEqual({
+      ok: true,
+      identity: 'https://example.com/page',
+    });
+
+    expect(storageSet).toHaveBeenCalledTimes(1);
+    const stored = storageSet.mock.calls[0]?.[0] as {
+      'palette:settings'?: { duplicateUrlWhitelist?: string[] };
+    };
+    expect(stored['palette:settings']?.duplicateUrlWhitelist).toEqual(['https://example.com/page']);
   });
 });

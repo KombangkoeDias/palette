@@ -21,6 +21,7 @@ import {
   openFrequentSite,
 } from './groupsService';
 import { getMacHelperStatus, setMacDisplaySlots } from './macHelper';
+import { whitelistFocusedTabUrl } from './duplicateUrlService';
 
 /**
  * Builds the snapshot the UI renders from (open tabs + MRU order).
@@ -120,6 +121,9 @@ export async function handleRpc(
         return getMacHelperStatus();
       }
       return setMacDisplaySlots(request.displayId, request.slotCount);
+
+    case 'WHITELIST_CURRENT_TAB_URL':
+      return whitelistFocusedTabUrl();
 
     default:
       return assertNever(request);

@@ -12,6 +12,7 @@ import { sendRpc } from '../services/messaging';
 import { ensureOverlayHost, setOverlayVisible } from '../utils/dom';
 import {
   defaultBackHotkey,
+  defaultWhitelistHotkey,
   matchesHotkey,
   modifiersFromEvent,
   modifiersFromHotkey,
@@ -179,6 +180,7 @@ export function App({ initialEvents }: AppProps): React.ReactElement | null {
   const forwardHotkeyRef = useRef(settings.forwardHotkey);
   const groupBackHotkeyRef = useRef(settings.groupBackHotkey);
   const groupForwardHotkeyRef = useRef(settings.groupForwardHotkey);
+  const whitelistHotkeyRef = useRef(defaultWhitelistHotkey());
 
   useEffect(() => {
     hotkeyRef.current = settings.toggleHotkey;
@@ -369,6 +371,13 @@ export function App({ initialEvents }: AppProps): React.ReactElement | null {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
+      if (matchesHotkey(event, whitelistHotkeyRef.current)) {
+        if (event.repeat) return;
+        event.preventDefault();
+        event.stopPropagation();
+        void sendRpc({ type: 'WHITELIST_CURRENT_TAB_URL' });
+        return;
+      }
       if (matchesNavHotkey(event)) {
         if (event.repeat) return;
         event.preventDefault();
@@ -408,7 +417,13 @@ export function App({ initialEvents }: AppProps): React.ReactElement | null {
       window.removeEventListener('keydown', onKeyDown, { capture: true });
       window.removeEventListener('keyup', onKeyUp, { capture: true });
     };
-  }, [toggleAll, toggleGroup, navigateHistory, matchesNavHotkey, endHudWalkIfModifiersReleased]);
+  }, [
+    toggleAll,
+    toggleGroup,
+    navigateHistory,
+    matchesNavHotkey,
+    endHudWalkIfModifiersReleased,
+  ]);
 
   // Only attach pointer listeners while the HUD switcher is visible so idle
   // pages pay zero per-mousemove listener cost.

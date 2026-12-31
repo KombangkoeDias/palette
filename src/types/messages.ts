@@ -39,7 +39,8 @@ export type RpcRequest =
   | { type: 'CLOSE_TAB'; tabId: number }
   | { type: 'CLOSE_CLUSTER'; cluster: TabClusterRef }
   | { type: 'GET_MAC_HELPER_STATUS' }
-  | { type: 'SET_MAC_DISPLAY_SLOTS'; displayId: string; slotCount: 1 | 2 | 3 | 4 };
+  | { type: 'SET_MAC_DISPLAY_SLOTS'; displayId: string; slotCount: 1 | 2 | 3 | 4 }
+  | { type: 'WHITELIST_CURRENT_TAB_URL' };
 
 /** Maps each request `type` to its response payload. */
 export interface RpcResponseMap {
@@ -56,6 +57,7 @@ export interface RpcResponseMap {
   CLOSE_CLUSTER: { ok: true };
   GET_MAC_HELPER_STATUS: MacHelperStatus;
   SET_MAC_DISPLAY_SLOTS: MacHelperStatus;
+  WHITELIST_CURRENT_TAB_URL: { ok: true; identity?: string };
 }
 
 export type RpcResponseFor<T extends RpcRequest['type']> = RpcResponseMap[T];
@@ -86,5 +88,5 @@ export function isRpcRequest(value: unknown): value is RpcRequest {
     || type === 'GET_TAB_GROUPS' || type === 'MOVE_CLUSTER_HERE' || type === 'FOCUS_CLUSTER'
     || type === 'OPEN_FREQUENT_SITE' || type === 'REMOVE_FREQUENT_SITE'
     || type === 'CLOSE_TAB' || type === 'CLOSE_CLUSTER' || type === 'GET_MAC_HELPER_STATUS'
-    || type === 'SET_MAC_DISPLAY_SLOTS';
+    || type === 'SET_MAC_DISPLAY_SLOTS' || type === 'WHITELIST_CURRENT_TAB_URL';
 }

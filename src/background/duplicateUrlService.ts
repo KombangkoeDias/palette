@@ -1,4 +1,5 @@
 import { activateTab } from './tabsService';
+import { getSettings, normalizeDuplicateUrlWhitelist, setSettings } from '../services/settings';
 import { isNewTabUrl, urlIdentityWithoutQuery } from '../utils/url';
 
 /** Newly created tabs that have not yet landed on a unique URL. */
@@ -39,6 +40,11 @@ async function maybeFocusExistingUrl(tabId: number): Promise<void> {
 
     const identity = urlIdentityWithoutQuery(url);
     if (identity === undefined) {
+      pendingNewTabs.delete(tabId);
+      return;
+    }
+
+    if (await isDuplicateUrlWhitelisted(identity)) {
       pendingNewTabs.delete(tabId);
       return;
     }
@@ -88,4 +94,34 @@ async function findExistingTab(
 function tabUrl(tab: chrome.tabs.Tab): string {
   if (tab.pendingUrl !== undefined && tab.pendingUrl !== '') return tab.pendingUrl;
   return tab.url ?? '';
+}
+
+async function isDuplicateUrlWhitelisted(identity: string): Promise<boolean> {
+  const settings = await getSettings();
+  return settings.duplicateUrlWhitelist.includes(identity);
+}
+
+/** Adds the focused tab's URL identity to the settings whitelist. */
+export async function whitelistFocusedTabUrl(): Promise<{ ok: true; identity?: string }> {
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    const identity = urlIdentityWithoutQuery(tab === undefined ? '' : tabUrl(tab));
+    if (identity === undefined) return { ok: true };
+
+    const settings = await getSettings();
+    if (settings.duplicateUrlWhitelist.includes(identity)) {
+      return { ok: true, identity };
+    }
+
+    await setSettings({
+      ...settings,
+      duplicateUrlWhitelist: normalizeDuplicateUrlWhitelist([
+        ...settings.duplicateUrlWhitelist,
+        identity,
+      ]),
+    });
+    return { ok: true, identity };
+  } catch {
+    return { ok: true };
+  }
 }

@@ -1,5 +1,6 @@
 import type { AutoCloseSettings, Hotkey, Keymap, Settings } from '../types/settings';
 import { KEY_ACTIONS } from '../types/settings';
+import { urlIdentityWithoutQuery } from '../utils/url';
 
 /**
  * Reads/writes Palette's user settings in `chrome.storage.sync`, and provides
@@ -80,6 +81,11 @@ export function defaultGroupForwardHotkey(): Hotkey {
     : chord('.', { ctrl: true, shift: true });
 }
 
+/** Adds the focused tab's URL to the duplicate-tab whitelist. */
+export function defaultWhitelistHotkey(): Hotkey {
+  return isMac() ? chord('o', { meta: true }) : chord('o', { ctrl: true });
+}
+
 export function defaultKeymap(): Keymap {
   return {
     navigateDown: chord('arrowdown'),
@@ -103,6 +109,7 @@ export function defaultSettings(): Settings {
     groupForwardHotkey: defaultGroupForwardHotkey(),
     keymap: defaultKeymap(),
     groupByDomain: true,
+    duplicateUrlWhitelist: [],
     theme: 'dark',
   };
 }
@@ -283,8 +290,28 @@ function normalizeSettings(value: unknown): Settings {
     groupForwardHotkey: normalizeHotkey(record.groupForwardHotkey, defaultGroupForwardHotkey()),
     keymap: normalizeKeymap(record.keymap),
     groupByDomain: record.groupByDomain !== false,
+    duplicateUrlWhitelist: normalizeDuplicateUrlWhitelist(record.duplicateUrlWhitelist),
     theme: record.theme === 'light' ? 'light' : 'dark',
   };
+}
+
+/** Unique URL identities, query strings stripped. Invalid and new-tab URLs are dropped. */
+export function normalizeDuplicateUrlWhitelist(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of value) {
+    if (typeof item !== 'string') continue;
+    const identity = urlIdentityWithoutQuery(item);
+    if (identity === undefined || seen.has(identity)) continue;
+    seen.add(identity);
+    result.push(identity);
+  }
+  return result;
+}
+
+export function parseDuplicateUrlWhitelistText(text: string): string[] {
+  return normalizeDuplicateUrlWhitelist(text.split('\n'));
 }
 
 function normalizeKeymap(value: unknown): Keymap {

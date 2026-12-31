@@ -61,6 +61,11 @@ export interface Settings {
   keymap: Keymap;
   /** Auto-group tabs by domain and move new tabs into the matching window. */
   groupByDomain: boolean;
+  /**
+   * URL identities (query strings stripped) that may be open in more than one tab.
+   * Cmd/Ctrl+O adds the focused tab; the settings page can edit the list.
+   */
+  duplicateUrlWhitelist: string[];
   /** New-tab page appearance. */
   theme: Theme;
 }
