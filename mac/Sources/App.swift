@@ -27,11 +27,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func setupMenu() {
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.title = "Palette"
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        if let image = Self.menuBarIcon() {
+            item.button?.image = image
+            item.button?.imagePosition = .imageOnly
+            item.button?.toolTip = "Palette"
+        } else {
+            item.button?.title = "Palette"
+        }
         let menu = NSMenu()
+        menu.addItem(NSMenuItem(title: "Open Settings", action: #selector(openSettings), keyEquivalent: ","))
         menu.addItem(NSMenuItem(title: "Reload slots", action: #selector(reloadSlots), keyEquivalent: "r"))
-        menu.addItem(NSMenuItem(title: "Open Accessibility Settings", action: #selector(openAccessibility), keyEquivalent: ","))
+        menu.addItem(NSMenuItem(title: "Open Accessibility Settings", action: #selector(openAccessibility), keyEquivalent: ""))
         let hotkeyItem = NSMenuItem(title: "Hotkeys starting…", action: nil, keyEquivalent: "")
         hotkeyItem.tag = 98
         menu.addItem(hotkeyItem)
@@ -54,6 +61,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item.tag = 99
             menu.insertItem(item, at: menu.items.count - 3)
         }
+    }
+
+    @objc private func openSettings() {
+        let page = "chrome-extension://gpkenbflgjchcangmageddgoegcioill/src/options/index.html"
+        guard let url = URL(string: page) else { return }
+        let browsers = [
+            "com.brave.Browser",
+            "com.brave.Browser.beta",
+            "com.brave.Browser.nightly",
+            "com.brave.Browser.dev",
+            "com.google.Chrome",
+            "com.google.Chrome.beta",
+            "com.google.Chrome.canary",
+            "org.chromium.Chromium",
+        ]
+        let workspace = NSWorkspace.shared
+        for bundleId in browsers {
+            guard let appURL = workspace.urlForApplication(withBundleIdentifier: bundleId) else { continue }
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = true
+            workspace.open([url], withApplicationAt: appURL, configuration: config)
+            return
+        }
+        workspace.open(url)
     }
 
     @objc private func openAccessibility() {
@@ -143,6 +174,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private static func frontmostIsMergeableBrowser() -> Bool {
         WindowControl.isMergeableBrowser(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "")
+    }
+
+    private static func menuBarIcon() -> NSImage? {
+        guard let url = Bundle.main.url(forResource: "MenuBarIcon", withExtension: "png"),
+              let image = NSImage(contentsOf: url) else {
+            return nil
+        }
+        image.size = NSSize(width: 18, height: 18)
+        image.isTemplate = false
+        return image
     }
 
     private static func number(for keyCode: Int64) -> Int? {

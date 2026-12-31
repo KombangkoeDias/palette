@@ -366,10 +366,12 @@ export function Options(): ReactElement {
           <div>
             <h2 className="opt__heading">Reuse open tabs</h2>
             <p className="opt__help">
-              Opening a new tab for a URL that is already open focuses the existing tab instead.
-              Query parameters are ignored, so <code>?a=1</code> and <code>?a=2</code> count as the
-              same page. Press <code>Cmd+O</code> (<code>Ctrl+O</code> on Windows/Linux) to allow
-              more than one tab of the current page. That URL is saved here automatically.
+              Opening or searching for a URL that is already open focuses the existing tab instead.
+              Query parameters are ignored, so <code>/search?q=one</code> and <code>/search?q=two</code>{' '}
+              count as the same page. A different path, such as <code>/search</code> versus the
+              homepage, stays separate. Press <code>Cmd+O</code> (<code>Ctrl+O</code> on
+              Windows/Linux) to allow more than one tab of the current page. That URL is saved here
+              automatically.
             </p>
           </div>
         </div>

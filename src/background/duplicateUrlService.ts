@@ -2,66 +2,83 @@ import { activateTab } from './tabsService';
 import { getSettings, normalizeDuplicateUrlWhitelist, setSettings } from '../services/settings';
 import { isNewTabUrl, urlIdentityWithoutQuery } from '../utils/url';
 
-/** Newly created tabs that have not yet landed on a unique URL. */
-const pendingNewTabs = new Set<number>();
+/** Last URL identity seen for each tab, ignoring query strings. */
+const lastIdentity = new Map<number, string>();
 const inFlight = new Set<number>();
+const recheck = new Set<number>();
+let seeded: Promise<void> | undefined;
 
 /**
- * If a newly opened tab targets a URL that is already open (ignoring query
- * params), focus the existing tab and close the new one.
+ * If a tab opens or navigates to a URL that is already open (ignoring query
+ * params), focus the existing tab. Query-only changes on the same tab stay put.
  */
 export function registerDuplicateUrlGuard(): void {
+  seeded = seedIdentities();
+
   chrome.tabs.onCreated.addListener((tab) => {
     if (tab.id === undefined) return;
-    pendingNewTabs.add(tab.id);
-    void maybeFocusExistingUrl(tab.id);
+    // A new tab must be checked even if startup seeding already saw its URL.
+    lastIdentity.delete(tab.id);
+    void maybeReuseExistingUrl(tab.id, true);
   });
 
   chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
-    if (!pendingNewTabs.has(tabId)) return;
     if (changeInfo.url === undefined && changeInfo.status === undefined) return;
-    void maybeFocusExistingUrl(tabId);
+    void maybeReuseExistingUrl(tabId);
   });
 
   chrome.tabs.onRemoved.addListener((tabId) => {
-    pendingNewTabs.delete(tabId);
+    lastIdentity.delete(tabId);
     inFlight.delete(tabId);
+    recheck.delete(tabId);
   });
 }
 
-async function maybeFocusExistingUrl(tabId: number): Promise<void> {
-  if (!pendingNewTabs.has(tabId) || inFlight.has(tabId)) return;
+async function seedIdentities(): Promise<void> {
+  try {
+    const tabs = await chrome.tabs.query({});
+    for (const tab of tabs) {
+      if (tab.id === undefined) continue;
+      const identity = urlIdentityWithoutQuery(tabUrl(tab));
+      if (identity !== undefined) lastIdentity.set(tab.id, identity);
+    }
+  } catch {
+    // Tabs unavailable during startup — later updates will fill the map.
+  }
+}
+
+async function maybeReuseExistingUrl(tabId: number, force = false): Promise<void> {
+  if (inFlight.has(tabId)) {
+    recheck.add(tabId);
+    return;
+  }
   inFlight.add(tabId);
 
   try {
+    await seeded;
     const tab = await chrome.tabs.get(tabId);
     const url = tabUrl(tab);
     if (url === '' || isNewTabUrl(url)) return;
 
     const identity = urlIdentityWithoutQuery(url);
     if (identity === undefined) {
-      pendingNewTabs.delete(tabId);
+      lastIdentity.delete(tabId);
       return;
     }
 
-    if (await isDuplicateUrlWhitelisted(identity)) {
-      pendingNewTabs.delete(tabId);
-      return;
-    }
+    const previous = lastIdentity.get(tabId);
+    lastIdentity.set(tabId, identity);
+    // Reloads and query-only edits keep the same identity, including refining a search.
+    if (!force && previous === identity) return;
+
+    if (await isDuplicateUrlWhitelisted(identity)) return;
 
     const existing = await findExistingTab(tab, identity);
-    if (existing?.id === undefined) {
-      pendingNewTabs.delete(tabId);
-      return;
-    }
+    if (existing?.id === undefined) return;
 
     // Keep the older tab when two duplicates appear at once.
-    if (existing.id > tabId) {
-      pendingNewTabs.delete(tabId);
-      return;
-    }
+    if (existing.id > tabId) return;
 
-    pendingNewTabs.delete(tabId);
     await activateTab(existing.id, existing.windowId);
     try {
       await chrome.tabs.remove(tabId);
@@ -69,9 +86,10 @@ async function maybeFocusExistingUrl(tabId: number): Promise<void> {
       // Already closed — ignore.
     }
   } catch {
-    pendingNewTabs.delete(tabId);
+    // Tab closed mid-check — ignore.
   } finally {
     inFlight.delete(tabId);
+    if (recheck.delete(tabId)) void maybeReuseExistingUrl(tabId, force);
   }
 }
 

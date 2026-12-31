@@ -135,7 +135,6 @@ describe('registerDuplicateUrlGuard', () => {
     await createTab({ id: 20, windowId: 1, incognito: false });
     await Promise.resolve();
 
-    expect(tabsQuery).not.toHaveBeenCalled();
     expect(tabsRemove).not.toHaveBeenCalled();
   });
 
@@ -175,6 +174,71 @@ describe('registerDuplicateUrlGuard', () => {
 
     expect(tabsRemove).not.toHaveBeenCalled();
     expect(tabsUpdate).not.toHaveBeenCalled();
+  });
+
+  it('reuses an open Google search when another tab searches from the homepage', async () => {
+    tabsQuery.mockResolvedValue([
+      {
+        id: 10,
+        windowId: 1,
+        incognito: false,
+        url: 'https://www.google.com/search?q=test',
+        lastAccessed: 5,
+      },
+      {
+        id: 20,
+        windowId: 1,
+        incognito: false,
+        url: 'https://www.google.com/',
+        lastAccessed: 9,
+      },
+    ]);
+    tabsGet.mockResolvedValue({
+      id: 20,
+      windowId: 1,
+      incognito: false,
+      url: 'https://www.google.com/',
+    });
+
+    const { registerDuplicateUrlGuard } = await import('./duplicateUrlService');
+    registerDuplicateUrlGuard();
+    await vi.waitFor(() => {
+      expect(tabsQuery).toHaveBeenCalled();
+    });
+
+    tabsGet.mockResolvedValue({
+      id: 20,
+      windowId: 1,
+      incognito: false,
+      url: 'https://www.google.com/search?q=test%27',
+    });
+    tabsQuery.mockResolvedValue([
+      {
+        id: 10,
+        windowId: 1,
+        incognito: false,
+        url: 'https://www.google.com/search?q=test',
+        lastAccessed: 5,
+      },
+      {
+        id: 20,
+        windowId: 1,
+        incognito: false,
+        url: 'https://www.google.com/search?q=test%27',
+        lastAccessed: 9,
+      },
+    ]);
+
+    const onUpdatedListener = onUpdated.addListener.mock.calls[0]?.[0] as (
+      tabId: number,
+      changeInfo: { url?: string },
+    ) => void;
+    onUpdatedListener(20, { url: 'https://www.google.com/search?q=test%27' });
+
+    await vi.waitFor(() => {
+      expect(tabsRemove).toHaveBeenCalledWith(20);
+    });
+    expect(tabsUpdate).toHaveBeenCalledWith(10, { active: true });
   });
 });
 

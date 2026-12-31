@@ -45,6 +45,19 @@ describe('urlIdentityWithoutQuery', () => {
     );
   });
 
+  it('treats Google searches as the same page and distinct from the homepage', () => {
+    const first =
+      'https://www.google.com/search?q=test&sca_esv=0e0254c1b221c0d5&source=hp';
+    const second =
+      'https://www.google.com/search?q=test%27&sca_esv=0e0254c1b221c0d5&source=hp';
+    expect(urlIdentityWithoutQuery(first)).toBe('https://www.google.com/search');
+    expect(urlIdentityWithoutQuery(second)).toBe('https://www.google.com/search');
+    expect(urlIdentityWithoutQuery('https://www.google.com/')).toBe('https://www.google.com/');
+    expect(urlIdentityWithoutQuery(first)).not.toBe(
+      urlIdentityWithoutQuery('https://www.google.com/'),
+    );
+  });
+
   it('ignores new-tab and blank pages', () => {
     expect(urlIdentityWithoutQuery('about:blank')).toBeUndefined();
     expect(urlIdentityWithoutQuery('chrome://newtab/')).toBeUndefined();
